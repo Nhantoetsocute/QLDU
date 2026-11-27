@@ -196,6 +196,9 @@ test('SePay form signature matches the SDK format and return tokens are per orde
     assert.match(f.cancel_url,/^https:\/\/api\.example\.com\/api\/sepay\/return\?order=ORDTEST&t=[0-9a-f]{64}&r=cancel$/);
     assert.equal(sepay.validReturnToken('ORDTEST',sepay.returnToken('ORDTEST')),true);
     assert.equal(sepay.validReturnToken('ORDOTHER',sepay.returnToken('ORDTEST')),false);
+    assert.match(sepay.paymentCode(),/^QLDU[0-9A-F]{16}$/);
+    assert.match(sepay.paymentCode({SEPAY_PAYMENT_PREFIX:'tj'}),/^TJ[0-9A-F]{16}$/);
+    for(const p of ['T','TOOLONG','T1','T-J'])assert.equal(sepay.isConfigured({...process.env,SEPAY_PAYMENT_PREFIX:p}),false);
     assert.equal(sepay.verifyIpn(process.env.SEPAY_IPN_SECRET),true);
     for(const v of [undefined,'','wrong',process.env.SEPAY_IPN_SECRET+'x'])assert.equal(sepay.verifyIpn(v),false);
 });

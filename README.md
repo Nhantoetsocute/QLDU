@@ -144,6 +144,7 @@ Xem file `backend/.env.example` để biết tất cả biến cần thiết.
 | `SEPAY_MERCHANT_ID` | Mã merchant SePay (`SP-...`)           |
 | `SEPAY_SECRET_KEY`  | Secret ký form checkout                |
 | `SEPAY_IPN_SECRET`  | Giá trị header X-Secret-Key của IPN    |
+| `SEPAY_PAYMENT_PREFIX` | Từ khóa mã thanh toán (2–5 chữ cái, mặc định `QLDU`) |
 
 ---
 

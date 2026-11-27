@@ -37,7 +37,8 @@ async function createOrder(connection, userId, input) {
     }
     totalAmount=Math.round(totalAmount*100)/100;
     if (!Number.isFinite(totalAmount) || totalAmount<0 || totalAmount>1e9 || (input.paymentMethodId===2 && (totalAmount<=0 || !Number.isInteger(totalAmount)))) reject('Tổng tiền không hợp lệ.');
-    const orderCode=(input.type==='reservation'?'RES':'ORD')+new Date().toISOString().slice(2,10).replace(/-/g,'')+randomBytes(8).toString('hex').toUpperCase();
+    const orderCode=input.paymentMethodId===2 ? require('./sepayService').paymentCode()
+        : (input.type==='reservation'?'RES':'ORD')+new Date().toISOString().slice(2,10).replace(/-/g,'')+randomBytes(8).toString('hex').toUpperCase();
     const [result]=await connection.execute(`INSERT INTO Orders (OrderCode,UserId,TotalAmount,PaymentMethodId,StatusId,VoucherId,ReceiverName,ReceiverPhone,DeliveryAddress,Note) VALUES (?,?,?,?,1,?,?,?,?,?)`,
         [orderCode,userId,totalAmount,input.paymentMethodId,input.voucherId,'','','',null]);
     const orderId=result.insertId;
