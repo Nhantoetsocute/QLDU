@@ -23,6 +23,7 @@ import { useAppTheme } from '../theme/ThemeContext';
 import { useCart } from '../context/CartContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import { apiUrl } from '../config/api';
+import { checkVoucher } from '../services/voucherService';
 
 const { width, height } = Dimensions.get('window');
 
@@ -69,8 +70,9 @@ const ProductDetailScreen = ({ route, navigation }) => {
   const [isOrdering, setIsOrdering] = useState(false);
   const orderingRef = useRef(false);
   const [voucherModalVisible, setVoucherModalVisible] = useState(false);
-  const [selectedDiscountVoucher, setSelectedDiscountVoucher] = useState(null);
-  const [selectedShippingVoucher, setSelectedShippingVoucher] = useState(null);
+  const [voucherCode, setVoucherCode] = useState('');
+  const [appliedVoucher, setAppliedVoucher] = useState(null); // { id, code, discount } confirmed by the server
+  const [voucherLoading, setVoucherLoading] = useState(false);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryAddressFocused, setDeliveryAddressFocused] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('cod');
@@ -95,14 +97,28 @@ const ProductDetailScreen = ({ route, navigation }) => {
   const viewportHeightRef = useRef(height);
   const contentHeightRef = useRef(height);
 
-  const ownedDiscountVouchers = [
-    { id: 'd1', title: 'Giảm 15% tối đa 40.000đ', type: 'percent', value: 15, maxDiscount: 40000, minOrder: 50000 },
-    { id: 'd2', title: 'Giảm trực tiếp 30.000đ', type: 'amount', value: 30000, minOrder: 99000 },
-  ];
+  // A discount computed for another quantity is no longer what the server will charge.
+  useEffect(() => { setAppliedVoucher(null); }, [quantity]);
 
-  const ownedShippingVouchers = [
-    { id: 's1', title: 'Freeship tối đa 15.000đ', type: 'free_ship', value: 15000, minOrder: 50000 },
-  ];
+  const showMessage = (title, message) => {
+    if (Platform.OS === 'web') window.alert(`${title}\n${message}`);
+    else Alert.alert(title, message);
+  };
+
+  const handleApplyVoucher = async () => {
+    if (!voucherCode.trim() || voucherLoading || orderingRef.current) return;
+    setVoucherLoading(true);
+    try {
+      const voucher = await checkVoucher(voucherCode, parsePrice(item.price) * quantity);
+      setAppliedVoucher(voucher);
+      showMessage('Thành công!', `Đã áp dụng giảm ${voucher.discount.toLocaleString('vi-VN')} đ`);
+    } catch (e) {
+      setAppliedVoucher(null);
+      showMessage('Không áp dụng được voucher', e.message);
+    } finally {
+      setVoucherLoading(false);
+    }
+  };
 
   // Hiệu ứng trượt lên và rõ dần cho phần nội dung
   useEffect(() => {
@@ -199,36 +215,12 @@ const ProductDetailScreen = ({ route, navigation }) => {
 
   const calculateInvoice = () => {
     const subtotal = parsePrice(item.price) * quantity;
-    let discountAmount = 0;
-    const baseShippingFee = 15000;
-    let shippingDiscount = 0;
+    // Same as the server: voucher discount on goods, then the delivery fee (free from 200.000 đ of goods).
+    const discountAmount = checkoutMode === 'buy' ? (appliedVoucher?.discount || 0) : 0;
+    const baseShippingFee = subtotal >= 200000 ? 0 : 15000;
+    const finalTotal = Math.max(0, subtotal + baseShippingFee - discountAmount);
 
-    const discountVoucher = ownedDiscountVouchers.find((v) => v.id === selectedDiscountVoucher);
-    if (discountVoucher && subtotal >= discountVoucher.minOrder) {
-      if (discountVoucher.type === 'percent') {
-        discountAmount = Math.floor((subtotal * discountVoucher.value) / 100);
-        discountAmount = Math.min(discountAmount, discountVoucher.maxDiscount || discountAmount);
-      } else {
-        discountAmount = discountVoucher.value;
-      }
-    }
-
-    const shippingVoucher = ownedShippingVouchers.find((v) => v.id === selectedShippingVoucher);
-    if (shippingVoucher && subtotal >= shippingVoucher.minOrder) {
-      shippingDiscount = Math.min(baseShippingFee, shippingVoucher.value);
-    }
-
-    const shippingFeeAfterDiscount = Math.max(0, baseShippingFee - shippingDiscount);
-    const finalTotal = Math.max(0, subtotal - discountAmount + shippingFeeAfterDiscount);
-
-    return {
-      subtotal,
-      discountAmount,
-      baseShippingFee,
-      shippingDiscount,
-      shippingFeeAfterDiscount,
-      finalTotal,
-    };
+    return { subtotal, discountAmount, baseShippingFee, finalTotal };
   };
 
   const handleConfirmCheckout = () => {
@@ -241,7 +233,7 @@ const ProductDetailScreen = ({ route, navigation }) => {
 
     const invoice = calculateInvoice();
     const paymentLabel = paymentMethod === 'sepay' ? 'Thanh toán bằng SePay' : 'Thanh toán khi nhận hàng';
-    const invoiceText = `Tạm tính: ${invoice.subtotal.toLocaleString('vi-VN')} đ\nGiảm giá voucher: -${invoice.discountAmount.toLocaleString('vi-VN')} đ\nPhí ship: ${invoice.baseShippingFee.toLocaleString('vi-VN')} đ\nGiảm phí ship: -${invoice.shippingDiscount.toLocaleString('vi-VN')} đ\nTổng thanh toán: ${invoice.finalTotal.toLocaleString('vi-VN')} đ`;
+    const invoiceText = `Tạm tính: ${invoice.subtotal.toLocaleString('vi-VN')} đ\nGiảm giá voucher: -${invoice.discountAmount.toLocaleString('vi-VN')} đ\nPhí ship: ${invoice.baseShippingFee.toLocaleString('vi-VN')} đ\nTổng thanh toán: ${invoice.finalTotal.toLocaleString('vi-VN')} đ`;
 
     const proceedWithCheckout = async () => {
       if (orderingRef.current) return;
@@ -273,7 +265,7 @@ const ProductDetailScreen = ({ route, navigation }) => {
           receiverPhone: profile?.phone || '0000000000',
           deliveryAddress: deliveryAddress.trim(),
           note: '',
-          voucherId: null,
+          voucherId: appliedVoucher?.id ?? null,
           cartItems: [{
             productId: item.id || item.productId,
             id: item.id || `item-${Date.now()}`,
@@ -299,7 +291,7 @@ const ProductDetailScreen = ({ route, navigation }) => {
               receiverPhone: profile?.phone || '0000000000',
               deliveryAddress: deliveryAddress.trim(),
               note: '',
-              voucherId: null,
+              voucherId: appliedVoucher?.id ?? null,
               items: [{
                 productId: item.id || item.productId,
                 id: item.id,
@@ -555,34 +547,38 @@ const ProductDetailScreen = ({ route, navigation }) => {
             <Text style={[styles.voucherModalTitle, { color: ui.text }]}>Chọn ưu đãi áp dụng</Text>
 
             <Text style={[styles.voucherGroupTitle, { color: accent }]}>Voucher giảm giá</Text>
-            {ownedDiscountVouchers.map((v) => {
-              const selected = selectedDiscountVoucher === v.id;
-              return (
-                <TouchableOpacity
-                  key={v.id}
-                  style={[styles.voucherOption, { borderColor: ui.border, backgroundColor: ui.card }, selected && [styles.voucherOptionSelected, { borderColor: accent, backgroundColor: isDarkMode ? 'rgba(212,175,55,0.1)' : 'rgba(212,175,55,0.2)' }]]}
-                  onPress={() => setSelectedDiscountVoucher(selected ? null : v.id)}
-                >
-                  <Text style={[styles.voucherOptionText, { color: ui.text }]}>{v.title}</Text>
-                  <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={accent} />
-                </TouchableOpacity>
-              );
-            })}
-
-            <Text style={[styles.voucherGroupTitle, { color: accent }]}>Voucher freeship</Text>
-            {ownedShippingVouchers.map((v) => {
-              const selected = selectedShippingVoucher === v.id;
-              return (
-                <TouchableOpacity
-                  key={v.id}
-                  style={[styles.voucherOption, { borderColor: ui.border, backgroundColor: ui.card }, selected && [styles.voucherOptionSelected, { borderColor: accent, backgroundColor: isDarkMode ? 'rgba(212,175,55,0.1)' : 'rgba(212,175,55,0.2)' }]]}
-                  onPress={() => setSelectedShippingVoucher(selected ? null : v.id)}
-                >
-                  <Text style={[styles.voucherOptionText, { color: ui.text }]}>{v.title}</Text>
-                  <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={accent} />
-                </TouchableOpacity>
-              );
-            })}
+            {checkoutMode === 'buy' ? (
+              <>
+                <View style={styles.voucherCodeRow}>
+                  <TextInput
+                    style={[styles.voucherOption, styles.voucherCodeInput, { borderColor: ui.border, backgroundColor: ui.card, color: ui.text }]}
+                    placeholder="Nhập mã voucher"
+                    placeholderTextColor={ui.subText}
+                    autoCapitalize="characters"
+                    value={voucherCode}
+                    onChangeText={(text) => { setVoucherCode(text); setAppliedVoucher(null); }}
+                    editable={!voucherLoading && !isOrdering}
+                    accessibilityLabel="Mã voucher"
+                  />
+                  <TouchableOpacity
+                    style={[styles.voucherCodeButton, { backgroundColor: accent }, (voucherLoading || isOrdering) && { opacity: 0.7 }]}
+                    onPress={handleApplyVoucher}
+                    disabled={voucherLoading || isOrdering}
+                    accessibilityRole="button"
+                    accessibilityState={{ busy: voucherLoading, disabled: voucherLoading || isOrdering }}
+                  >
+                    {voucherLoading ? <ActivityIndicator color={styles.voucherApplyText.color} /> : <Text style={styles.voucherApplyText}>Áp dụng</Text>}
+                  </TouchableOpacity>
+                </View>
+                {appliedVoucher && (
+                  <Text style={[styles.addressHint, { color: '#2ECC71' }]}>
+                    Mã {appliedVoucher.code}: giảm {appliedVoucher.discount.toLocaleString('vi-VN')} đ
+                  </Text>
+                )}
+              </>
+            ) : (
+              <Text style={[styles.addressHint, { color: ui.subText }]}>Nhập mã voucher ở bước thanh toán giỏ hàng.</Text>
+            )}
 
             {checkoutMode === 'buy' ? (
               <>
@@ -1105,6 +1101,22 @@ const styles = StyleSheet.create({
   voucherApplyText: {
     color: '#1A1A1A',
     fontWeight: '800',
+  },
+  voucherCodeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  voucherCodeInput: {
+    flex: 1,
+    fontSize: 14,
+  },
+  voucherCodeButton: {
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    minHeight: 42,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });
 

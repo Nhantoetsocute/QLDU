@@ -19,10 +19,6 @@ function configuredPublicOrigin(env = process.env) {
     if (env.NODE_ENV === 'production') throw new Error('Production cần PUBLIC_BASE_URL HTTPS.');
     return null;
 }
-function getReturnUrl(req, env = process.env) {
-    const origin = configuredPublicOrigin(env);
-    return parseUrl(`${origin || require('./output').publicOrigin(req, env)}/api/sepay/return`, { production: env.NODE_ENV === 'production' }).href;
-}
 function trustedProxySetting(env = process.env) {
     if (!env.TRUST_PROXY) return false;
     const entries = env.TRUST_PROXY.split(',').map(value => value.trim());
@@ -58,9 +54,7 @@ function validateTransportConfig(env = process.env) {
     const origin = configuredPublicOrigin(env);
     trustedProxySetting(env);
     databaseTlsOptions(env);
-    const sepayOrigin = new URL(require('../services/sepayService').checkoutUrl(env)).origin;
-    if (env.NODE_ENV === 'production') getReturnUrl({ headers: {} }, env);
     for (const value of (env.CORS_ORIGINS || '').split(',').filter(Boolean)) parseUrl(value.trim(), { production: env.NODE_ENV === 'production', originOnly: true });
-    return { publicOrigin: origin, sepayOrigin };
+    return { publicOrigin: origin };
 }
-module.exports = { parseUrl, localHost, configuredPublicOrigin, getReturnUrl, trustedProxySetting, requireSecureTransport, databaseTlsOptions, validateTransportConfig };
+module.exports = { parseUrl, localHost, configuredPublicOrigin, trustedProxySetting, requireSecureTransport, databaseTlsOptions, validateTransportConfig };

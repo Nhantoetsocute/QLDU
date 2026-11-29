@@ -9,7 +9,6 @@ NODE_ENV=production
 HOST=127.0.0.1
 PORT=3000
 PUBLIC_BASE_URL=https://api.example.com
-VNP_RETURN_URL=https://api.example.com/api/vnpay/return
 TRUST_PROXY=loopback
 CORS_ORIGINS=https://app.example.com
 ```
@@ -20,6 +19,6 @@ For MySQL on the same machine, DB_HOST=127.0.0.1 may use the local connection. A
 
 Set EXPO_PUBLIC_API_BASE_URL=https://api.example.com before building the mobile app. Store builds deny cleartext networking in their native configuration. For a local development build only, use APP_VARIANT=development with a local API URL. Expo Go has its own networking settings and does not inherit this app's native manifest. Rebuild native binaries after changing these settings.
 
-The payment WebView must retain HTTPS for gateway/bank pages; a local HTTP return page is only for local development. Production VNP_RETURN_URL is restricted to the configured public API origin. VNPay IPN must be configured separately with the merchant service to reach https://api.example.com/api/vnpay/ipn.
+SePay payments need no inbound connection: the backend pulls new incoming transfers from the SePay API (SEPAY_API_TOKEN, outbound HTTPS to my.sepay.vn) and matches them by transfer content. The payment QR image is served by https://vietqr.app.
 
 References: [Express behind proxies](https://expressjs.com/en/guide/behind-proxies/), [Expo config plugins](https://docs.expo.dev/config-plugins/introduction/), [Android usesCleartextTraffic](https://developer.android.com/guide/topics/manifest/application-element#usesCleartextTraffic), [Apple App Transport Security](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity).

@@ -123,8 +123,10 @@ QLDU/
 | POST   | `/api/orders`                   | ✅   | Tạo đơn hàng (COD)       |
 | GET    | `/api/orders`                   | ✅   | Lịch sử đơn hàng         |
 | PUT    | `/api/orders/:id/cancel`        | ✅   | Hủy đơn hàng             |
-| POST   | `/api/sepay/create-payment`     | ✅   | Tạo đơn + link thanh toán SePay |
-| POST   | `/api/sepay/ipn`                | —    | SePay IPN (header X-Secret-Key) |
+| POST   | `/api/sepay/create-payment`     | ✅   | Tạo đơn + QR chuyển khoản SePay |
+| GET    | `/api/sepay/orders/:id`         | ✅   | Trạng thái / số tiền còn thiếu |
+| POST   | `/api/sepay/orders/:id/cancel`  | ✅   | Hủy đơn chưa chuyển khoản |
+
 
 ---
 
@@ -140,10 +142,10 @@ Xem file `backend/.env.example` để biết tất cả biến cần thiết.
 | `DB_PASSWORD`     | MySQL password (mặc định: rỗng)        |
 | `DB_NAME`         | Tên database                            |
 | `JWT_SECRET`      | Secret key cho JWT token               |
-| `SEPAY_ENV`         | `sandbox` hoặc `production`            |
-| `SEPAY_MERCHANT_ID` | Mã merchant SePay (`SP-...`)           |
-| `SEPAY_SECRET_KEY`  | Secret ký form checkout                |
-| `SEPAY_IPN_SECRET`  | Giá trị header X-Secret-Key của IPN    |
+| `SEPAY_BANK`        | Mã ngân hàng VietQR (MB Bank = `MBBank`) |
+| `SEPAY_ACCOUNT_NUMBER` | Số tài khoản nhận tiền (đã liên kết SePay) |
+| `SEPAY_ACCOUNT_NAME` | Tên chủ tài khoản, không dấu (tùy chọn) |
+| `SEPAY_API_TOKEN`   | API Token SePay — backend tự lấy giao dịch, không cần webhook/public server |
 | `SEPAY_PAYMENT_PREFIX` | Từ khóa mã thanh toán (2–5 chữ cái, mặc định `QLDU`) |
 
 ---

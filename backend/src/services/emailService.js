@@ -54,7 +54,7 @@ exports.sendOTP = async (toEmail, otpCode) => {
     await transporter.sendMail(mailOptions);
     return true;
   } catch (error) {
-    console.error('Không thể gửi email OTP.');
+    console.error('Không thể gửi email OTP:', error.code || 'SEND_FAILED', error.responseCode || '');
     return false;
   }
 };

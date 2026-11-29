@@ -84,15 +84,4 @@ function foodQuery(req,res,next) {
         next();
     } catch(e) { next(e); }
 }
-function sepayCheckoutParams(req,res,next) {
-    try { if (Object.keys(req.query).length || !/^[A-Z0-9-]{1,40}$/.test(req.params.orderCode)) fail(); next(); } catch(e) { next(e); }
-}
-function sepayReturnQuery(req,res,next) {
-    try {
-        const keys=Object.keys(req.query), {order,r,t}=req.query;
-        if (keys.length!==3 || typeof order!=='string' || !/^[A-Z0-9-]{1,40}$/.test(order) || !['success','error','cancel'].includes(r)
-            || typeof t!=='string' || !/^[0-9a-f]{64}$/.test(t)) fail('Dữ liệu thanh toán không hợp lệ.');
-        next();
-    } catch(e) { next(e); }
-}
-module.exports = {validate,paramId,foodQuery,sepayCheckoutParams,sepayReturnQuery,schemas,id,items,quantity,fail};
+module.exports = {validate,paramId,foodQuery,schemas,id,items,quantity,fail};

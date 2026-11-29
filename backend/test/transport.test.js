@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-    configuredPublicOrigin, getReturnUrl, trustedProxySetting,
-    requireSecureTransport, databaseTlsOptions, validateTransportConfig,
+    configuredPublicOrigin, trustedProxySetting,
+    requireSecureTransport, databaseTlsOptions,
 } = require('../src/security/transport');
 const { apiOrigin, apiPath } = require('../../src/config/transport');
 
@@ -15,13 +15,6 @@ test('production origin requires actual HTTPS and rejects credentials, query, fr
     for (const value of ['', 'http://api.example.com', 'https://user:pass@api.example.com', 'https://api.example.com/a', 'https://api.example.com?secret=1', 'https://api.example.com#fragment', 'https://api.example.com\\path']) {
         assert.throws(() => configuredPublicOrigin({ ...production, PUBLIC_BASE_URL: value }));
     }
-});
-test('SePay return is derived from the configured production origin; gateway env is restricted', () => {
-    assert.equal(getReturnUrl({ headers: { host: 'attacker.example' } }, production), 'https://api.example.com/api/sepay/return');
-    assert.throws(() => getReturnUrl({}, { ...production, PUBLIC_BASE_URL: undefined }));
-    assert.equal(validateTransportConfig(production).sepayOrigin, 'https://pay-sandbox.sepay.vn');
-    assert.equal(validateTransportConfig({ ...production, SEPAY_ENV: 'production' }).sepayOrigin, 'https://pay.sepay.vn');
-    assert.throws(() => validateTransportConfig({ ...production, SEPAY_ENV: 'https://attacker.example' }));
 });
 test('proxy configuration rejects trust-all and hop count modes', () => {
     assert.equal(trustedProxySetting({}), false);

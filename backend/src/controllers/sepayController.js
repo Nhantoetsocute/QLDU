@@ -1,67 +1,74 @@
-const { randomBytes } = require('node:crypto');
 const security = require('../services/orderSecurityService');
 const sepay = require('../services/sepayService');
-const { getReturnUrl } = require('../security/transport');
-const { escapeHtml } = require('../security/output');
 const pool = require('../config/db');
 
-const page = (res, title, body, csp) => {
-    if (csp) res.set('Content-Security-Policy', csp);
-    res.type('html').send(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body>${body}</body></html>`);
-};
 const unavailable = res => res.status(503).json({ error: 'Thanh toán SePay tạm thời không khả dụng. Vui lòng chọn phương thức khác.' });
+const paymentView = row => {
+    const received = Number(row.received), total = Math.round(Number(row.TotalAmount));
+    return {
+        orderId: row.OrderId, orderCode: row.OrderCode, totalAmount: total, received,
+        paymentStatus: row.State, orderStatusId: Number(row.StatusId),
+        transfer: row.State === 'pending' && Number(row.StatusId) === 1 ? sepay.transferInfo({ orderCode: row.OrderCode, totalAmount: total }, received) : null,
+    };
+};
 
-// POST /api/sepay/create-payment — create the pending order; the app opens paymentUrl (our checkout page) in a WebView.
+// POST /api/sepay/create-payment — create the pending order and return the bank-transfer QR.
 exports.createPayment = async (req, res, next) => {
     try {
         if (!sepay.isConfigured()) return unavailable(res);
-        const returnUrl = getReturnUrl(req);
         const order = await security.transaction(pool, c => security.createOrder(c, req.user.userId, req.body));
-        const paymentUrl = returnUrl.replace(/\/return$/, `/checkout/${order.orderCode}`);
-        res.json({ ...order, paymentUrl, returnUrl });
+        res.status(201).json(paymentView({ OrderId: order.orderId, OrderCode: order.orderCode, TotalAmount: order.totalAmount, State: 'pending', StatusId: 1, received: 0 }));
     } catch (error) { next(error); }
 };
 
-// GET /api/sepay/checkout/:orderCode — auto-submits the signed form to SePay (it only accepts POST).
-exports.checkout = async (req, res) => {
+// GET /api/sepay/orders/:id — owner polls payment state (and the remaining amount when partly paid).
+exports.status = async (req, res, next) => {
     try {
         if (!sepay.isConfigured()) return unavailable(res);
-        const [rows] = await pool.execute(`SELECT o.OrderCode, o.TotalAmount FROM Orders o JOIN PaymentTransactions pt ON pt.OrderId = o.OrderId
-            WHERE o.OrderCode = ? AND o.PaymentMethodId = 2 AND o.StatusId = 1 AND pt.State = 'pending'`, [req.params.orderCode]);
-        if (!rows[0]) return res.status(404).send('Đơn hàng không còn chờ thanh toán.');
-        const action = sepay.checkoutUrl();
-        const fields = sepay.formFields({ orderCode: rows[0].OrderCode, totalAmount: rows[0].TotalAmount }, getReturnUrl(req));
-        const nonce = randomBytes(16).toString('base64');
-        const inputs = Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}">`).join('');
-        page(res, 'Đang chuyển sang SePay',
-            `<p>Đang chuyển sang cổng thanh toán SePay…</p><form id="f" method="post" action="${escapeHtml(action)}">${inputs}<button type="submit">Tiếp tục thanh toán</button></form><script nonce="${nonce}">document.getElementById('f').submit()</script>`,
-            `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${new URL(action).origin}; frame-ancestors 'none'; base-uri 'none'`);
-    } catch { res.status(500).send('Không thể mở cổng thanh toán.'); }
+        // Opportunistic, throttled sync so the customer sees the result quickly; a SePay outage must not break status.
+        await exports.syncTransactions().catch(error => console.error('SEPAY_SYNC:', error.message));
+        res.json(paymentView(await security.transaction(pool, c => security.sepayPaymentStatus(c, req.user.userId, req.params.id))));
+    } catch (error) { next(error); }
 };
 
-// GET /api/sepay/return — unsigned browser redirect: may only CANCEL this order (valid token), never mark it paid.
-exports.sepayReturn = async (req, res) => {
+// POST /api/sepay/orders/:id/cancel — owner cancels before paying; refused once any money arrived.
+exports.cancel = async (req, res, next) => {
     try {
-        const { order: code, r, t } = req.query;
-        if (!sepay.isConfigured() || !sepay.validReturnToken(code, t)) return res.status(400).send('Dữ liệu thanh toán không hợp lệ.');
-        if (r === 'cancel' || r === 'error') await security.transaction(pool, c => security.cancelPendingPayment(c, code));
-        const [rows] = await pool.execute('SELECT pt.State FROM Orders o JOIN PaymentTransactions pt ON pt.OrderId = o.OrderId WHERE o.OrderCode = ? AND o.PaymentMethodId = 2', [code]);
-        if (!rows[0]) return res.status(400).send('Dữ liệu thanh toán không hợp lệ.');
-        const message = rows[0].State === 'paid' ? 'Thanh toán thành công.' : rows[0].State === 'failed' ? 'Thanh toán không thành công. Đơn hàng đã được hủy.' : 'Đang chờ SePay xác nhận thanh toán.';
-        page(res, 'Thanh toán', `<h2>${message}</h2><p>Đơn hàng: ${escapeHtml(code)}</p><p>Vui lòng quay lại ứng dụng để kiểm tra trạng thái.</p>`);
-    } catch { res.status(400).send('Không thể xác thực thanh toán.'); }
+        res.json(await security.transaction(pool, c => security.cancelSepayOrder(c, req.user.userId, req.params.id)));
+    } catch (error) { next(error); }
 };
 
-// POST /api/sepay/ipn — server-to-server, authenticated by the X-Secret-Key header.
-exports.sepayIpn = async (req, res) => {
-    if (!sepay.isConfigured()) return res.status(503).json({ success: false });
-    if (!sepay.verifyIpn(req.get('x-secret-key'))) return res.status(401).json({ success: false });
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) return res.status(400).json({ success: false });
-    try {
-        const result = await security.transaction(pool, c => security.handleSepayIpn(c, req.body));
-        const invoice = String(req.body.order?.order_invoice_number ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
-        console.log(`SEPAY_IPN: invoice=${invoice} result=${result}`);
-        // Processed (mismatch/unknown/late are logged for admins): acknowledge so SePay stops retrying.
-        res.json({ success: true });
-    } catch { res.status(500).json({ success: false }); }
+// ---- Pull new bank transactions from SePay (no public webhook needed) ----
+const SYNC_MIN_INTERVAL_MS = 5000; // app polls every few seconds; SePay allows ~2 requests/second per token
+let syncing = null, lastSyncAt = 0, blockedUntil = 0;
+
+/**
+ * Matches new incoming transfers to orders. Single-flight and throttled.
+ * @returns number of processed transactions, or null when it did not run (not configured, throttled, rate-limited).
+ */
+exports.syncTransactions = ({ force = false } = {}) => {
+    if (!sepay.isConfigured()) return Promise.resolve(null);
+    if (syncing) return syncing;
+    const now = Date.now();
+    if (now < blockedUntil || (!force && now - lastSyncAt < SYNC_MIN_INTERVAL_MS)) return Promise.resolve(null);
+    lastSyncAt = now;
+    syncing = (async () => {
+        const cursor = await security.transaction(pool, c => security.sepaySyncCursor(c));
+        if (!cursor) return 0;
+        let transactions;
+        try { transactions = await sepay.fetchTransactions(cursor); }
+        catch (error) { if (error.retryAfterMs) blockedUntil = Date.now() + error.retryAfterMs; throw error; }
+        for (const tx of transactions) {
+            const result = await security.transaction(pool, c => security.handleSepayTransaction(c, tx, content => sepay.findPaymentCode(content)));
+            if (result !== 'duplicate' && result !== 'ignored') console.log(`SEPAY_SYNC: id=${tx.id} result=${result}`);
+        }
+        return transactions.length;
+    })().finally(() => { syncing = null; });
+    return syncing;
+};
+
+// Background job: sync first, then expire. Never expire without a successful sync, or a just-paid order could be cancelled.
+exports.tick = async () => {
+    if (await exports.syncTransactions({ force: true }) === null) return 0;
+    return security.transaction(pool, c => security.expireStalePayments(c, sepay.PAYMENT_EXPIRE_MINUTES));
 };

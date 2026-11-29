@@ -32,7 +32,7 @@ const termsSections = [
   {
     icon: 'card-outline',
     title: '3. Thanh toán',
-    content: 'True Juice hỗ trợ các phương thức thanh toán:\n\n• COD (Thanh toán khi nhận hàng): Trả tiền mặt cho shipper\n• SePay: Thanh toán qua ví điện tử, QR code hoặc thẻ ngân hàng\n\nMọi giao dịch SePay được bảo mật theo tiêu chuẩn PCI DSS.',
+    content: 'True Juice hỗ trợ các phương thức thanh toán:\n\n• COD (Thanh toán khi nhận hàng): Trả tiền mặt cho shipper\n• SePay: Chuyển khoản ngân hàng bằng mã QR, được xác nhận tự động\n\nVui lòng giữ nguyên nội dung và số tiền chuyển khoản để đơn được xác nhận.',
   },
   {
     icon: 'bicycle-outline',
