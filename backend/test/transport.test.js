@@ -1,28 +1,20 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-    configuredPublicOrigin, getReturnUrl, trustedProxySetting,
-    requireSecureTransport, databaseTlsOptions, validateTransportConfig,
+    configuredPublicOrigin, trustedProxySetting,
+    requireSecureTransport, databaseTlsOptions,
 } = require('../src/security/transport');
 const { apiOrigin, apiPath } = require('../../src/config/transport');
 
 const production = {
     NODE_ENV: 'production', PUBLIC_BASE_URL: 'https://api.example.com', DB_HOST: '127.0.0.1',
-    VNP_RETURN_URL: 'https://api.example.com/api/vnpay/return', TRUST_PROXY: 'loopback',
+    TRUST_PROXY: 'loopback',
 };
 test('production origin requires actual HTTPS and rejects credentials, query, fragment and path', () => {
     assert.equal(configuredPublicOrigin(production), 'https://api.example.com');
     for (const value of ['', 'http://api.example.com', 'https://user:pass@api.example.com', 'https://api.example.com/a', 'https://api.example.com?secret=1', 'https://api.example.com#fragment', 'https://api.example.com\\path']) {
         assert.throws(() => configuredPublicOrigin({ ...production, PUBLIC_BASE_URL: value }));
     }
-});
-test('VNPay return must match the configured production origin and expected route', () => {
-    assert.equal(getReturnUrl({}, production), production.VNP_RETURN_URL);
-    for (const value of ['http://api.example.com/api/vnpay/return', 'https://attacker.example/api/vnpay/return', 'https://api.example.com/other', 'https://api.example.com/api/vnpay/return?x=1']) {
-        assert.throws(() => getReturnUrl({}, { ...production, VNP_RETURN_URL: value }));
-    }
-    assert.equal(validateTransportConfig(production).vnpayOrigin, 'https://sandbox.vnpayment.vn');
-    for (const host of ['http://sandbox.vnpayment.vn', 'https://vnpay.attacker.example', 'https://sandbox.vnpayment.vn:444']) assert.throws(() => validateTransportConfig({ ...production, VNP_HOST: host }));
 });
 test('proxy configuration rejects trust-all and hop count modes', () => {
     assert.equal(trustedProxySetting({}), false);

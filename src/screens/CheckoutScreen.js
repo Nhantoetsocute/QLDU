@@ -19,12 +19,13 @@ import { useAppTheme } from '../theme/ThemeContext';
 import { useCart } from '../context/CartContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import { apiUrl } from '../config/api';
+import { checkVoucher } from '../services/voucherService';
 
 const formatPrice = (price) => `${price.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')} đ`;
 
 const paymentMethods = [
   { id: 1, key: 'cod', name: 'Thanh toán khi nhận hàng', icon: 'cash-outline', desc: 'Trả tiền mặt cho shipper' },
-  { id: 2, key: 'vnpay', name: 'VNPAY', icon: 'card-outline', desc: 'Ví điện tử, QR, thẻ ngân hàng' },
+  { id: 2, key: 'sepay', name: 'SePay', icon: 'card-outline', desc: 'Chuyển khoản qua mã QR ngân hàng' },
 ];
 
 const CheckoutScreen = ({ navigation }) => {
@@ -38,7 +39,7 @@ const CheckoutScreen = ({ navigation }) => {
   const [note, setNote] = useState('');
   const [selectedPayment, setSelectedPayment] = useState(1);
   const [voucherCode, setVoucherCode] = useState('');
-  const [discount, setDiscount] = useState(0);
+  const [appliedVoucher, setAppliedVoucher] = useState(null); // { id, code, discount } confirmed by the server
   const [isLoading, setIsLoading] = useState(false);
   const [voucherLoading, setVoucherLoading] = useState(false);
   const [addressFocused, setAddressFocused] = useState(false);
@@ -55,30 +56,23 @@ const CheckoutScreen = ({ navigation }) => {
   };
 
   const subtotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const shippingFee = subtotal >= 200000 ? 0 : 15000;
+  const shippingFee = subtotal >= 200000 ? 0 : 15000; // same rule the server charges (orderSecurityService)
+  const discount = appliedVoucher?.discount || 0;
   const total = Math.max(0, subtotal + shippingFee - discount);
+
+  // A discount computed for another subtotal is no longer what the server will charge.
+  useEffect(() => { setAppliedVoucher(null); }, [subtotal]);
 
   const handleApplyVoucher = async () => {
     if (!voucherCode.trim() || voucherLoading || isLoading) return;
     setVoucherLoading(true);
     try {
-      const res = await fetch(apiUrl('/api/vouchers'));
-      if (!res.ok) throw new Error('Không thể kiểm tra voucher.');
-      const vouchers = await res.json();
-      const found = vouchers.find(v => v.code?.toLowerCase() === voucherCode.trim().toLowerCase());
-      if (found) {
-        const discountAmt = found.discount || Math.round(subtotal * (found.percentage || 0) / 100);
-        if (found.minOrder && subtotal < found.minOrder) {
-          Alert.alert('Không đủ điều kiện', `Đơn hàng tối thiểu ${formatPrice(found.minOrder)} để dùng mã này.`);
-          return;
-        }
-        setDiscount(discountAmt);
-        Alert.alert('Thành công!', `Đã áp dụng giảm ${formatPrice(discountAmt)}`);
-      } else {
-        Alert.alert('Mã không hợp lệ', 'Vui lòng kiểm tra lại mã voucher.');
-      }
+      const voucher = await checkVoucher(voucherCode, subtotal);
+      setAppliedVoucher(voucher);
+      Alert.alert('Thành công!', `Đã áp dụng giảm ${formatPrice(voucher.discount)}`);
     } catch (e) {
-      Alert.alert('Lỗi', 'Không thể kiểm tra voucher. Hãy thử lại sau.');
+      setAppliedVoucher(null);
+      Alert.alert('Không áp dụng được voucher', e.message);
     } finally {
       setVoucherLoading(false);
     }
@@ -97,16 +91,16 @@ const CheckoutScreen = ({ navigation }) => {
 
     const paymentMethod = paymentMethods.find(p => p.id === selectedPayment);
 
-    // For VNPAY, navigate to VNPay screen — backend se tao don hang
+    // For SePay, navigate to SePay screen — backend se tao don hang
     if (selectedPayment === 2) {
-      navigation.navigate('VNPayScreen', {
+      navigation.navigate('SePayScreen', {
         amount: total,
         orderInfo: `Thanh toan don hang`,
         receiverName: receiverName.trim(),
         receiverPhone: receiverPhone.trim(),
         deliveryAddress: deliveryAddress.trim(),
         note: note.trim(),
-        voucherId: null,
+        voucherId: appliedVoucher?.id ?? null,
         cartItems: cartItems.map(item => ({
           productId: item.productId || item.id,
           id: item.id,
@@ -133,7 +127,7 @@ const CheckoutScreen = ({ navigation }) => {
           receiverPhone: receiverPhone.trim(),
           deliveryAddress: deliveryAddress.trim(),
           note: note.trim(),
-          voucherId: null,
+          voucherId: appliedVoucher?.id ?? null,
           items: cartItems.map(item => ({
             productId: item.productId || item.id,
             id: item.id,

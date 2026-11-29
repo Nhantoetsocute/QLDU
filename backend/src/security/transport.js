@@ -19,14 +19,6 @@ function configuredPublicOrigin(env = process.env) {
     if (env.NODE_ENV === 'production') throw new Error('Production cần PUBLIC_BASE_URL HTTPS.');
     return null;
 }
-function getReturnUrl(req, env = process.env) {
-    const origin = configuredPublicOrigin(env);
-    const value = env.VNP_RETURN_URL || `${origin || require('./output').publicOrigin(req, env)}/api/vnpay/return`;
-    const url = parseUrl(value, { production: env.NODE_ENV === 'production' });
-    if (url.pathname !== '/api/vnpay/return') throw new Error('VNP_RETURN_URL phải trỏ tới /api/vnpay/return.');
-    if (env.NODE_ENV === 'production' && url.origin !== origin) throw new Error('VNP_RETURN_URL phải cùng origin với PUBLIC_BASE_URL.');
-    return url.href;
-}
 function trustedProxySetting(env = process.env) {
     if (!env.TRUST_PROXY) return false;
     const entries = env.TRUST_PROXY.split(',').map(value => value.trim());
@@ -62,10 +54,7 @@ function validateTransportConfig(env = process.env) {
     const origin = configuredPublicOrigin(env);
     trustedProxySetting(env);
     databaseTlsOptions(env);
-    const host = parseUrl(env.VNP_HOST || 'https://sandbox.vnpayment.vn', { production: true, originOnly: true });
-    if (!['sandbox.vnpayment.vn', 'pay.vnpay.vn'].includes(host.hostname) || host.port) throw new Error('VNP_HOST phải dùng endpoint VNPay chính thức.');
-    if (env.VNP_RETURN_URL || env.NODE_ENV === 'production') getReturnUrl({ headers: {} }, env);
     for (const value of (env.CORS_ORIGINS || '').split(',').filter(Boolean)) parseUrl(value.trim(), { production: env.NODE_ENV === 'production', originOnly: true });
-    return { publicOrigin: origin, vnpayOrigin: host.origin };
+    return { publicOrigin: origin };
 }
-module.exports = { parseUrl, localHost, configuredPublicOrigin, getReturnUrl, trustedProxySetting, requireSecureTransport, databaseTlsOptions, validateTransportConfig };
+module.exports = { parseUrl, localHost, configuredPublicOrigin, trustedProxySetting, requireSecureTransport, databaseTlsOptions, validateTransportConfig };

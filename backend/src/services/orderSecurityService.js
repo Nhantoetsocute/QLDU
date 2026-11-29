@@ -2,6 +2,8 @@ const { sealField } = require('../security/dataFields');
 const { randomBytes } = require('node:crypto');
 const { quantity, id, fail } = require('../security/validation');
 const reject = (message, status = 400) => { const e=new Error(message); e.status=status; throw e; };
+// Delivery fee policy; the app shows the same numbers (CheckoutScreen, ProductDetailScreen).
+const SHIPPING_FEE=15000, FREE_SHIPPING_FROM=200000;
 
 async function lockActiveAccount(connection,userId) {
     const [users] = await connection.execute('SELECT UserId, IsActive FROM Users WHERE UserId = ? FOR UPDATE',[userId]);
@@ -27,6 +29,8 @@ async function createOrder(connection, userId, input) {
     }
     // Table deposit is server-owned, matching the existing 100,000 VND policy.
     let totalAmount=input.type === 'reservation' ? 100000 : lines.reduce((sum,l)=>sum+l.price*l.quantity,0);
+    // Delivery fee on the goods subtotal (before voucher), same rule the app shows: free from FREE_SHIPPING_FROM.
+    const shippingFee=input.type === 'reservation' || totalAmount >= FREE_SHIPPING_FROM ? 0 : SHIPPING_FEE;
     if (input.voucherId) {
         const [rows]=await connection.execute('SELECT DiscountAmount, DiscountPercentage, MinOrderAmount FROM Vouchers WHERE VoucherId = ? AND IsActive = 1 AND ExpiryDate > NOW() FOR UPDATE',[input.voucherId]);
         const v=rows[0];
@@ -35,9 +39,10 @@ async function createOrder(connection, userId, input) {
         if (!Number.isFinite(fixed) || fixed<0 || !Number.isFinite(percent) || percent<0 || percent>100) reject('Cấu hình voucher không hợp lệ.',503);
         totalAmount=Math.max(0,totalAmount-(fixed>0 ? fixed : Math.round(totalAmount*percent/100)));
     }
-    totalAmount=Math.round(totalAmount*100)/100;
-    if (!Number.isFinite(totalAmount) || totalAmount<0 || totalAmount>1e9 || (input.paymentMethodId===2 && totalAmount<=0)) reject('Tổng tiền không hợp lệ.');
-    const orderCode=(input.type==='reservation'?'RES':'ORD')+new Date().toISOString().slice(2,10).replace(/-/g,'')+randomBytes(8).toString('hex').toUpperCase();
+    totalAmount=Math.round((totalAmount+shippingFee)*100)/100;
+    if (!Number.isFinite(totalAmount) || totalAmount<0 || totalAmount>1e9 || (input.paymentMethodId===2 && (totalAmount<=0 || !Number.isInteger(totalAmount)))) reject('Tổng tiền không hợp lệ.');
+    const orderCode=input.paymentMethodId===2 ? require('./sepayService').paymentCode()
+        : (input.type==='reservation'?'RES':'ORD')+new Date().toISOString().slice(2,10).replace(/-/g,'')+randomBytes(8).toString('hex').toUpperCase();
     const [result]=await connection.execute(`INSERT INTO Orders (OrderCode,UserId,TotalAmount,PaymentMethodId,StatusId,VoucherId,ReceiverName,ReceiverPhone,DeliveryAddress,Note) VALUES (?,?,?,?,1,?,?,?,?,?)`,
         [orderCode,userId,totalAmount,input.paymentMethodId,input.voucherId,'','','',null]);
     const orderId=result.insertId;
@@ -63,8 +68,8 @@ async function cancelOrder(connection,userId,orderId) {
     const order=rows[0];
     if (!order) reject('Không tìm thấy đơn hàng.',404);
     if (Number(order.StatusId)!==1) reject('Chỉ có thể hủy đơn đang chuẩn bị.',409);
-    // A pending gateway session may still capture funds. User cancellation must not race it.
-    if (Number(order.PaymentMethodId)===2) reject('Đơn VNPay cần xác nhận thanh toán hoặc xử lý hoàn tiền qua hỗ trợ.',409);
+    // SePay orders are cancelled through cancelSepayOrder, which refuses once money has arrived.
+    if (Number(order.PaymentMethodId)===2) reject('Đơn SePay cần xác nhận thanh toán hoặc xử lý hoàn tiền qua hỗ trợ.',409);
     await connection.execute('UPDATE Orders SET StatusId = 4 WHERE OrderId = ? AND UserId = ? AND StatusId = 1',[orderId,userId]);
     await restoreStock(connection,orderId);
     return {orderCode:order.OrderCode};
@@ -73,22 +78,80 @@ function cents(value) {
     if (!/^\d+(?:\.\d{1,2})?$/.test(String(value))) return null;
     const [whole,fraction='']=String(value).split('.'); return BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
 }
-async function confirmPayment(connection,query,verify,tmnCode) {
-    if (!verify.isVerified || query.vnp_TmnCode!==tmnCode) return {RspCode:'97',Message:'Invalid checksum'};
-    const [orders]=await connection.execute('SELECT OrderId,TotalAmount,StatusId,PaymentMethodId FROM Orders WHERE OrderCode = ? FOR UPDATE',[query.vnp_TxnRef]);
+async function lockGatewayOrder(connection,where,value) {
+    const column=where==='code' ? 'OrderCode' : 'OrderId'; // fixed column names only, never user input
+    const [orders]=await connection.execute(`SELECT OrderId,UserId,OrderCode,TotalAmount,StatusId,PaymentMethodId FROM Orders WHERE ${column} = ? FOR UPDATE`,[value]);
     const order=orders[0];
-    if (!order || Number(order.PaymentMethodId)!==2) return {RspCode:'01',Message:'Order not found'};
-    if (cents(order.TotalAmount)!==BigInt(query.vnp_Amount)) return {RspCode:'04',Message:'Invalid amount'};
+    if (!order || Number(order.PaymentMethodId)!==2) return null;
     const [payments]=await connection.execute('SELECT State FROM PaymentTransactions WHERE OrderId = ? FOR UPDATE',[order.OrderId]);
-    if (!payments[0]) return {RspCode:'01',Message:'Payment not found'};
-    if (payments[0].State!=='pending' || Number(order.StatusId)!==1) return {RspCode:'02',Message:'Order already confirmed'};
-    const success=verify.isSuccess && query.vnp_TransactionStatus==='00';
-    await connection.execute('UPDATE PaymentTransactions SET State = ?, TransactionNo = ? WHERE OrderId = ?',[success?'paid':'failed',query.vnp_TransactionNo || null,order.OrderId]);
-    if (!success) {
-        await connection.execute('UPDATE Orders SET StatusId = 4 WHERE OrderId = ? AND StatusId = 1',[order.OrderId]);
-        await restoreStock(connection,order.OrderId);
+    return payments[0] ? {...order,State:payments[0].State} : null;
+}
+async function receivedAmount(connection,orderId) {
+    const [rows]=await connection.execute('SELECT COALESCE(SUM(Amount),0) AS Received FROM SepayTransactions WHERE OrderId = ?',[orderId]);
+    return Number(rows[0]?.Received ?? 0);
+}
+// Cancel a SePay order nobody has paid anything for (customer cancel or expiry). Partly paid orders stay for admin.
+async function cancelPendingPayment(connection,order) {
+    if (!order || order.State!=='pending' || Number(order.StatusId)!==1 || await receivedAmount(connection,order.OrderId)>0) return false;
+    await connection.execute("UPDATE PaymentTransactions SET State = 'failed' WHERE OrderId = ? AND State = 'pending'",[order.OrderId]);
+    const [updated]=await connection.execute('UPDATE Orders SET StatusId = 4 WHERE OrderId = ? AND StatusId = 1',[order.OrderId]);
+    if (updated.affectedRows===1) await restoreStock(connection,order.OrderId);
+    return true;
+}
+async function cancelSepayOrder(connection,userId,orderId) {
+    const order=await lockGatewayOrder(connection,'id',orderId);
+    if (!order || Number(order.UserId)!==Number(userId)) reject('Không tìm thấy đơn hàng.',404);
+    if (!await cancelPendingPayment(connection,order)) reject('Đơn đã nhận tiền hoặc không còn chờ thanh toán. Vui lòng liên hệ hỗ trợ.',409);
+    return {orderCode:order.OrderCode};
+}
+async function expireStalePayments(connection,minutes) {
+    const [rows]=await connection.execute(`SELECT o.OrderId FROM Orders o JOIN PaymentTransactions pt ON pt.OrderId = o.OrderId
+        WHERE o.PaymentMethodId = 2 AND o.StatusId = 1 AND pt.State = 'pending' AND o.OrderDate < NOW() - INTERVAL ? MINUTE LIMIT 50`,[String(minutes)]);
+    let cancelled=0;
+    for (const row of rows) if (await cancelPendingPayment(connection,await lockGatewayOrder(connection,'id',row.OrderId))) cancelled++;
+    return cancelled;
+}
+async function sepayPaymentStatus(connection,userId,orderId) {
+    const [rows]=await connection.execute(`SELECT o.OrderId,o.OrderCode,o.TotalAmount,o.StatusId,pt.State FROM Orders o JOIN PaymentTransactions pt ON pt.OrderId = o.OrderId
+        WHERE o.OrderId = ? AND o.UserId = ? AND o.PaymentMethodId = 2`,[orderId,userId]);
+    if (!rows[0]) reject('Không tìm thấy đơn hàng.',404);
+    return {...rows[0],received:await receivedAmount(connection,rows[0].OrderId)};
+}
+/**
+ * One incoming bank transaction pulled from the SePay API (safe to replay: SePay transaction id is the dedup key).
+ * Every incoming transfer is recorded; matched ones are summed against the order total.
+ * @returns 'paid' | 'overpaid' | 'partial' | 'late' | 'duplicate' | 'unmatched' | 'ignored'
+ */
+async function handleSepayTransaction(connection,data,findPaymentCode) {
+    const id=Number(data?.id), amount=Number(data?.transferAmount);
+    if (!Number.isSafeInteger(id) || id<1) return 'ignored';
+    if (data?.transferType!=='in' || !Number.isSafeInteger(amount) || amount<=0) {
+        // Recorded only to move the sync cursor past it; never matched to an order.
+        await connection.execute('INSERT IGNORE INTO SepayTransactions (TransactionId,OrderId,Amount,Content,ReferenceCode) VALUES (?,?,?,?,?)',[id,null,0,'(not incoming)',null]);
+        return 'ignored';
     }
-    return {RspCode:'00',Message:'Confirm Success'};
+    const code=findPaymentCode(data.content) || findPaymentCode(data.code);
+    const order=code ? await lockGatewayOrder(connection,'code',code) : null;
+    const [inserted]=await connection.execute('INSERT IGNORE INTO SepayTransactions (TransactionId,OrderId,Amount,Content,ReferenceCode) VALUES (?,?,?,?,?)',
+        [id,order?.OrderId ?? null,amount,String(data.content ?? '').slice(0,255),String(data.referenceCode ?? '').slice(0,64) || null]);
+    if (inserted.affectedRows!==1) return 'duplicate';
+    if (!order) return 'unmatched'; // kept in SepayTransactions for manual reconciliation
+    if (order.State==='paid') return 'overpaid';
+    if (order.State!=='pending' || Number(order.StatusId)!==1) return 'late'; // money after cancel/expiry: admin refunds or restores
+    const total=Math.round(Number(order.TotalAmount)), received=await receivedAmount(connection,order.OrderId);
+    if (received<total) return 'partial';
+    await connection.execute("UPDATE PaymentTransactions SET State = 'paid', TransactionNo = ? WHERE OrderId = ? AND State = 'pending'",
+        [`SEPAY:${id}${received>total ? `;OVERPAID:${received-total}` : ''}`,order.OrderId]);
+    return received>total ? 'overpaid' : 'paid';
+}
+// Where to resume pulling from SePay: after the last seen transaction id, or (first run) shortly before the oldest
+// pending SePay order. null when no SePay order is waiting, so the API is not called needlessly.
+async function sepaySyncCursor(connection) {
+    const [pending]=await connection.execute(`SELECT DATE_FORMAT(MIN(o.OrderDate) - INTERVAL 5 MINUTE,'%Y-%m-%d %H:%i:%s') AS Since FROM Orders o
+        JOIN PaymentTransactions pt ON pt.OrderId = o.OrderId WHERE o.PaymentMethodId = 2 AND o.StatusId = 1 AND pt.State = 'pending'`);
+    if (!pending[0]?.Since) return null;
+    const [last]=await connection.execute('SELECT MAX(TransactionId) AS LastId FROM SepayTransactions');
+    return last[0]?.LastId ? {sinceId:Number(last[0].LastId)+1} : {dateMin:pending[0].Since};
 }
 async function transaction(pool,work) {
     let connection;
@@ -98,4 +161,4 @@ async function transaction(pool,work) {
     } catch(e) { if(connection) await connection.rollback(); throw e; }
     finally { if(connection) connection.release(); }
 }
-module.exports={lockActiveAccount,createOrder,cancelOrder,confirmPayment,transaction,cents};
+module.exports={SHIPPING_FEE,FREE_SHIPPING_FROM,lockActiveAccount,createOrder,cancelOrder,cancelSepayOrder,expireStalePayments,sepayPaymentStatus,handleSepayTransaction,sepaySyncCursor,transaction,cents};

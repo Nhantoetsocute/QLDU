@@ -14,7 +14,7 @@ const userRoutes = require('./src/routes/userRoutes');
 const voucherRoutes = require('./src/routes/voucherRoutes');
 const cartRoutes = require('./src/routes/cartRoutes');
 const orderRoutes = require('./src/routes/orderRoutes');
-const vnpayRoutes = require('./src/routes/vnpayRoutes');
+const sepayRoutes = require('./src/routes/sepayRoutes');
 const chatRoutes = require('./src/routes/chatRoutes');
 const catalogRoutes = require('./src/routes/catalogRoutes');
 const storeRoutes = require('./src/routes/storeRoutes');
@@ -71,7 +71,7 @@ app.use('/api/user', userRoutes);     // /api/user/profile
 app.use('/api/vouchers', voucherRoutes); // /api/vouchers
 app.use('/api/cart', cartRoutes);     // /api/cart
 app.use('/api/orders', orderRoutes);  // /api/orders
-app.use('/api/vnpay', vnpayRoutes);   // /api/vnpay/create-payment-url, /api/vnpay/return
+app.use('/api/sepay', sepayRoutes);   // /api/sepay/create-payment, /orders/:id, /orders/:id/cancel
 app.use('/api/chat', chatRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/stores', storeRoutes);
@@ -103,6 +103,8 @@ require('./src/security/storageReadiness').assertStorageReady(pool).then(() => {
     server = app.listen(PORT, process.env.HOST || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0'), () => {
         console.log(`QuanLyBanNuoc Backend đang chạy tại: http://localhost:${PORT}`);
         console.log(` Health check: http://localhost:${PORT}/api/health`);
+        // Pull new SePay transfers, then release stock of orders left unpaid; errors are logged, never crash the server.
+        setInterval(() => require('./src/controllers/sepayController').tick().catch(e => console.error('SEPAY_SYNC:', e.code || e.message)), 15_000).unref();
     });
 }).catch(async error => {
     console.error('Không thể khởi động storage:', error.code || 'STORAGE_NOT_READY');

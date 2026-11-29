@@ -5,8 +5,9 @@ const http=require('node:http');
 const express=require('express');
 const sharp=require('sharp');
 process.env.JWT_SECRET='access-validation-tests-private-secret-at-least-32';
-process.env.VNP_TMN_CODE='TESTONLY';
-process.env.VNP_HASH_SECRET='payment-test-only-private-key';
+process.env.SEPAY_BANK='MBBank';
+process.env.SEPAY_ACCOUNT_NUMBER='0123456789';
+process.env.SEPAY_API_TOKEN='api-token-test-only-PRIVATE123';
 const auth=require('../src/config/auth');
 const {createAuthMiddleware}=require('../src/middleware/authMiddleware');
 const validation=require('../src/security/validation');
@@ -79,11 +80,33 @@ test('server prices, stock locks and authenticated owner determine the order',as
         return [{affectedRows:1}];
     }};
     const result=await orderSecurity.createOrder(c,7,validation.schemas.order({...goodOrder,items:[{productId:1,quantity:2,price:1}]}));
-    assert.equal(result.totalAmount,50000);
+    assert.equal(result.totalAmount,65000); // 2 × 25.000 + 15.000 delivery
     assert.match(calls[0].sql,/FOR UPDATE/);
     const insert=calls.find(c=>c.sql.startsWith('INSERT INTO Orders'));
-    assert.equal(insert.args[1],7);assert.equal(insert.args[2],50000);assert.equal(insert.args[3],1);
+    assert.equal(insert.args[1],7);assert.equal(insert.args[2],65000);assert.equal(insert.args[3],1);
     assert.match(calls.find(c=>c.sql.startsWith('UPDATE Food')).sql,/Stock >= \?/);
+});
+
+test('delivery fee: 15.000 below 200.000 of goods, free from 200.000 (before voucher), never on reservations',async()=>{
+    const order=async(price,qty,voucher)=>{
+        const c={execute:async sql=>{
+            if(sql.startsWith('SELECT UserId, IsActive')) return [[{UserId:7,IsActive:1}]];
+            if(sql.startsWith('SELECT FoodId')) return [[{FoodId:1,BasePrice:String(price),Stock:99,IsActive:1}]];
+            if(sql.startsWith('SELECT DiscountAmount')) return [[voucher]];
+            return [{insertId:12,affectedRows:1}];
+        }};
+        return (await orderSecurity.createOrder(c,7,validation.schemas.order({...goodOrder,voucherId:voucher?1:undefined,items:[{productId:1,quantity:qty}]}))).totalAmount;
+    };
+    assert.equal(orderSecurity.SHIPPING_FEE,15000);assert.equal(orderSecurity.FREE_SHIPPING_FROM,200000);
+    assert.equal(await order(5000,1),20000);
+    assert.equal(await order(199999,1),214999);
+    assert.equal(await order(200000,1),200000);
+    // Same as the app: free shipping is judged on goods before the voucher; fee is added after it.
+    assert.equal(await order(100000,2,{DiscountAmount:'50000',DiscountPercentage:'0',MinOrderAmount:'0'}),150000);
+    assert.equal(await order(10000,1,{DiscountAmount:'50000',DiscountPercentage:'0',MinOrderAmount:'0'}),15000);
+    // WELCOME10-style percentage: 2 × 30.000 = 60.000, -10% = 6.000 (what /api/vouchers/validate shows), +15.000 ship.
+    assert.equal(await order(30000,2,{DiscountAmount:'0.00',DiscountPercentage:'10.00',MinOrderAmount:'50000.00'}),69000);
+    await assert.rejects(order(20000,2,{DiscountAmount:'0.00',DiscountPercentage:'10.00',MinOrderAmount:'50000.00'}),{status:400});
 });
 
 test('server fixes reservation deposit and ignores client amount',async()=>{
@@ -135,37 +158,106 @@ test('order cancellation rejects another owner and paid orders; replay restores 
     db=cancellationDb({paid:true});await assert.rejects(orderSecurity.cancelOrder(db.c,7,12),{status:409});assert.equal(db.restores(),0);
 });
 
-function paymentDb() {
-    let state='pending',restores=0,writes=0;
+const CODE='QLDU0123456789ABCDEF';
+function paymentDb({state:initial='pending',status:initialStatus=1,total='50000.00',userId=7}={}) {
+    let state=initial,status=initialStatus,restores=0,txNo=null;const txs=new Map();
+    const order={OrderId:12,UserId:userId,OrderCode:CODE,TotalAmount:total,PaymentMethodId:2};
     const c={execute:async(sql,args)=>{
-        if(sql.startsWith('SELECT OrderId,TotalAmount'))return [[{OrderId:12,TotalAmount:'50000.00',StatusId:1,PaymentMethodId:2}]];
+        if(sql.startsWith('SELECT OrderId,UserId,OrderCode'))return [(sql.includes('OrderCode = ?')?args[0]===CODE:Number(args[0])===12)?[{...order,StatusId:status}]:[]];
         if(sql.startsWith('SELECT State'))return [[{State:state}]];
-        if(sql.startsWith('UPDATE PaymentTransactions')){state=args[0];writes++;}
+        if(sql.startsWith('SELECT COALESCE(SUM(Amount)'))return [[{Received:[...txs.values()].filter(t=>t.OrderId===args[0]).reduce((s,t)=>s+t.Amount,0)}]];
+        if(sql.startsWith('INSERT IGNORE INTO SepayTransactions')){if(txs.has(args[0]))return [{affectedRows:0}];txs.set(args[0],{OrderId:args[1],Amount:args[2]});return [{affectedRows:1}];}
+        if(sql.startsWith('UPDATE PaymentTransactions')){if(state!=='pending')return [{affectedRows:0}];state=/State = '(\w+)'/.exec(sql)[1];if(state==='paid')txNo=args[0];return [{affectedRows:1}];}
+        if(sql.startsWith('UPDATE Orders SET StatusId = 4')){if(status!==1)return [{affectedRows:0}];status=4;return [{affectedRows:1}];}
         if(sql.startsWith('SELECT FoodId,Quantity'))return [[{FoodId:1,Quantity:2}]];
-        if(sql.startsWith('UPDATE Food'))restores++;
-        return [{affectedRows:1}];
+        if(sql.startsWith('UPDATE Food')){restores++;return [{affectedRows:1}];}
+        if(sql.startsWith('SELECT o.OrderId FROM Orders o'))return [state==='pending'&&status===1?[{OrderId:12}]:[]];
+        throw new Error('Unexpected query: '+sql.slice(0,60));
     }};
-    return {c,state:()=>state,restores:()=>restores,writes:()=>writes};
+    return {c,state:()=>state,status:()=>status,restores:()=>restores,txNo:()=>txNo,txs};
 }
-const query={vnp_TmnCode:'TESTONLY',vnp_TxnRef:'ORDTEST',vnp_Amount:'5000000',vnp_TransactionStatus:'00',vnp_TransactionNo:'123'};
-test('payment rejects unsigned, wrong-merchant and wrong-amount callbacks without state changes',async()=>{
-    for(const [q,verified,expected] of [[query,false,'97'],[{...query,vnp_TmnCode:'OTHER'},true,'97'],[{...query,vnp_Amount:'100'},true,'04']]) {
-        const db=paymentDb();const result=await orderSecurity.confirmPayment(db.c,q,{isVerified:verified,isSuccess:true},'TESTONLY');
-        assert.equal(result.RspCode,expected);assert.equal(db.writes(),0);assert.equal(db.restores(),0);
-    }
+const sepay=require('../src/services/sepayService');
+const find=content=>sepay.findPaymentCode(content);
+const tx=(id,amount,content=`${CODE} chuyen tien`)=>({id,gateway:'MBBank',transferType:'in',transferAmount:amount,content,code:null,referenceCode:'FT1'});
+test('SePay code matching tolerates case, spaces and bank-added text but not other prefixes',()=>{
+    for(const content of [CODE,`MBVCB.123 ${CODE.toLowerCase()} chuyen tien`,'QLDU 0123 4567 89AB CDEF','ND: QLDU-0123456789ABCDEF.']) assert.equal(find(content),CODE);
+    for(const content of ['DH123456789','QLDU0123','',null,'QLDX0123456789ABCDEF']) assert.equal(find(content),null);
+    assert.match(sepay.paymentCode(),/^QLDU[0-9A-F]{16}$/);
+    assert.match(sepay.paymentCode({...process.env,SEPAY_PAYMENT_PREFIX:'tj'}),/^TJ[0-9A-F]{16}$/);
+    for(const p of ['T','TOOLONG','T1','T-J'])assert.equal(sepay.isConfigured({...process.env,SEPAY_PAYMENT_PREFIX:p}),false);
 });
-test('successful payment is final; replay or a later failure cannot cancel a paid order',async()=>{
-    const db=paymentDb();
-    assert.equal((await orderSecurity.confirmPayment(db.c,query,{isVerified:true,isSuccess:true},'TESTONLY')).RspCode,'00');
-    assert.equal(db.state(),'paid');
-    assert.equal((await orderSecurity.confirmPayment(db.c,query,{isVerified:true,isSuccess:false},'TESTONLY')).RspCode,'02');
-    assert.equal(db.state(),'paid');assert.equal(db.writes(),1);assert.equal(db.restores(),0);
+const apiRow=(id,amountIn,content=`${CODE} chuyen tien`,account=process.env.SEPAY_ACCOUNT_NUMBER)=>({id:String(id),bank_brand_name:'MBBank',account_number:account,transaction_date:'2026-11-29 10:00:00',amount_out:'0.00',amount_in:amountIn,accumulated:'0.00',transaction_content:content,reference_number:'FT1',code:null,sub_account:null,bank_account_id:'1'});
+const fakeFetch=(status,body,headers={})=>{const calls=[];const impl=async(url,init)=>{calls.push({url:new URL(url),init});return {status,ok:status>=200&&status<300,headers:{get:k=>headers[k.toLowerCase()]??null},json:async()=>body};};impl.calls=calls;return impl;};
+test('SePay API pull: bearer token, own account only, since_id inclusive, oldest first, decimal amounts',async()=>{
+    const f=fakeFetch(200,{status:200,error:null,transactions:[apiRow(12,'1000.00'),apiRow(10,'50000.00'),apiRow(11,'2000.00','x','999999'),apiRow(9,'7.00'),{id:'abc',amount_in:'1.00',account_number:process.env.SEPAY_ACCOUNT_NUMBER}]});
+    const txs=await sepay.fetchTransactions({sinceId:10},process.env,f);
+    assert.deepEqual(txs.map(t=>[t.id,t.transferType,t.transferAmount]),[[10,'in',50000],[12,'in',1000]]);
+    assert.equal(txs[0].content,`${CODE} chuyen tien`);
+    const {url,init}=f.calls[0];
+    assert.equal(url.origin+url.pathname,'https://my.sepay.vn/userapi/transactions/list');
+    assert.equal(url.searchParams.get('since_id'),'10');assert.equal(url.searchParams.get('account_number'),process.env.SEPAY_ACCOUNT_NUMBER);
+    assert.equal(init.headers.Authorization,`Bearer ${process.env.SEPAY_API_TOKEN}`);
+    const first=fakeFetch(200,{transactions:[]});await sepay.fetchTransactions({dateMin:'2026-11-29 09:55:00'},process.env,first);
+    assert.equal(first.calls[0].url.searchParams.get('transaction_date_min'),'2026-11-29 09:55:00');assert.equal(first.calls[0].url.searchParams.has('since_id'),false);
 });
-test('failed payment restores stock once and ignores repeated callbacks',async()=>{
+test('SePay API pull: rate limit carries a bounded retry delay; errors and malformed bodies never look like "no payments"',async()=>{
+    await assert.rejects(sepay.fetchTransactions({sinceId:1},process.env,fakeFetch(429,{},{'x-sepay-userapi-retry-after':'3'})),e=>e.retryAfterMs===3000);
+    await assert.rejects(sepay.fetchTransactions({sinceId:1},process.env,fakeFetch(429,{},{'x-sepay-userapi-retry-after':'99999'})),e=>e.retryAfterMs===60000);
+    for(const [status,body] of [[401,{error:'x'}],[200,{transactions:null}],[200,null],[500,{}]]) await assert.rejects(sepay.fetchTransactions({sinceId:1},process.env,fakeFetch(status,body)));
+    assert.equal(sepay.toTransaction({id:'5',amount_in:'0.00',amount_out:'9.00'}).transferType,'out');
+    assert.ok(Number.isNaN(sepay.toTransaction({id:'5',amount_in:'1.50'}).transferAmount));
+});
+test('outgoing transfers advance the sync cursor but never touch an order',async()=>{
     const db=paymentDb();
-    const verify={isVerified:true,isSuccess:false};
-    await orderSecurity.confirmPayment(db.c,query,verify,'TESTONLY');
-    await orderSecurity.confirmPayment(db.c,query,verify,'TESTONLY');
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,{...tx(7,50000),transferType:'out'},find),'ignored');
+    assert.deepEqual(db.txs.get(7),{OrderId:null,Amount:0});assert.equal(db.state(),'pending');
+});
+test('sync cursor: none without pending SePay orders, then date of oldest pending order, then last id + 1',async()=>{
+    let since=null,last=null;
+    const c={execute:async sql=>sql.includes('DATE_FORMAT')?[[{Since:since}]]:[[{LastId:last}]]};
+    assert.equal(await orderSecurity.sepaySyncCursor(c),null);
+    since='2026-11-29 09:55:00';assert.deepEqual(await orderSecurity.sepaySyncCursor(c),{dateMin:since});
+    last='41';assert.deepEqual(await orderSecurity.sepaySyncCursor(c),{sinceId:42});
+});
+test('SePay QR points at the configured account with the exact remaining amount and code',()=>{
+    const info=sepay.transferInfo({orderCode:CODE,totalAmount:'50000.00'},20000);
+    assert.equal(info.amount,30000);assert.equal(info.content,CODE);
+    const url=new URL(info.qrUrl);
+    assert.equal(url.origin+url.pathname,'https://vietqr.app/img');
+    assert.deepEqual([url.searchParams.get('acc'),url.searchParams.get('bank'),url.searchParams.get('amount'),url.searchParams.get('des')],[process.env.SEPAY_ACCOUNT_NUMBER,'MBBank','30000',CODE]);
+});
+test('SePay transaction: exact payment marks paid once; replays and test sends change nothing',async()=>{
+    const db=paymentDb();
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(0,50000),find),'ignored');
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,{...tx(99,50000),transferType:'out'},find),'ignored');
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(1,50000),find),'paid');
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(1,50000),find),'duplicate');
+    assert.equal(db.state(),'paid');assert.equal(db.txNo(),'SEPAY:1');assert.equal(db.txs.size,2);
+});
+test('SePay transaction: partial payments accumulate; overpayment is flagged; customer cannot cancel after money arrived',async()=>{
+    const db=paymentDb();
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(1,20000),find),'partial');assert.equal(db.state(),'pending');
+    await assert.rejects(orderSecurity.cancelSepayOrder(db.c,7,12),{status:409});
+    assert.equal(await orderSecurity.expireStalePayments(db.c,30),0);assert.equal(db.restores(),0);
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(2,40000),find),'overpaid');
+    assert.equal(db.state(),'paid');assert.equal(db.txNo(),'SEPAY:2;OVERPAID:10000');
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(3,1000),find),'overpaid');assert.equal(db.txs.size,3);
+});
+test('SePay transaction: unmatched content is recorded for reconciliation; money after cancel is late, never paid',async()=>{
+    const db=paymentDb();
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(1,50000,'chuyen tien tra sua'),find),'unmatched');
+    assert.deepEqual(db.txs.get(1),{OrderId:null,Amount:50000});assert.equal(db.state(),'pending');
+    await assert.rejects(orderSecurity.cancelSepayOrder(db.c,9,12),{status:404});
+    await orderSecurity.cancelSepayOrder(db.c,7,12);
+    await assert.rejects(orderSecurity.cancelSepayOrder(db.c,7,12),{status:409});
+    assert.equal(db.state(),'failed');assert.equal(db.status(),4);assert.equal(db.restores(),1);
+    assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(2,50000),find),'late');
+    assert.equal(db.state(),'failed');assert.equal(db.restores(),1);
+});
+test('unpaid SePay orders expire once and release stock once',async()=>{
+    const db=paymentDb();
+    assert.equal(await orderSecurity.expireStalePayments(db.c,30),1);
+    assert.equal(await orderSecurity.expireStalePayments(db.c,30),0);
     assert.equal(db.state(),'failed');assert.equal(db.restores(),1);
 });
 
@@ -202,7 +294,7 @@ async function server(t) {
     const app=express();app.use(headers);app.use(express.json({limit:'1kb'}));
     app.use('/api/orders',require('../src/routes/orderRoutes'));
     app.use('/api/food', (req,res,next)=>{if(req.path==='/') return validation.foodQuery(req,res,next);next();}, (req,res)=>res.json({ok:true}));
-    app.use('/api/vnpay',require('../src/routes/vnpayRoutes'));
+    app.use('/api/sepay',require('../src/routes/sepayRoutes'));
     app.post('/validate',validation.validate('profile'),(req,res)=>res.json(req.body));
     app.use(errors);
     const s=http.createServer(app);
@@ -222,27 +314,45 @@ test('HTTP enforces login, object ownership, pagination, malformed JSON and boun
     assert.equal(bad.status,400);assert.ok(!(await bad.text()).includes('SyntaxError'));
     assert.equal((await fetch(base+'/validate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'x'.repeat(2000)})})).status,413);
 });
-test('HTTP unsigned VNPay return never updates an order or reflects injected markup',async t=>{
-    const {base}=await server(t);dbCalls=[];
-    const query=new URLSearchParams({vnp_TxnRef:'ORDTEST',vnp_Amount:'5000000',vnp_SecureHash:'0'.repeat(128),vnp_TmnCode:'TESTONLY',vnp_ResponseCode:'24'});
-    const response=await fetch(base+'/api/vnpay/return?'+query);
-    assert.equal(response.status,400);assert.equal(dbCalls.length,0);
-    query.set('vnp_TxnRef','<script>alert(1)</script>');
-    const injected=await fetch(base+'/api/vnpay/return?'+query);
-    assert.equal(injected.status,400);assert.ok(!(await injected.text()).includes('<script>'));
-});
-test('HTTP signed browser return is display-only and cannot cancel a paid order',async t=>{
-    const {base}=await server(t);dbCalls=[];
-    const {buildPaymentUrlSearchParams}=require('vnpay');
-    const q={...query,vnp_ResponseCode:'24'};
-    const hash=createHmac('sha512',process.env.VNP_HASH_SECRET).update(buildPaymentUrlSearchParams(q).toString()).digest('hex');
-    const response=await fetch(base+'/api/vnpay/return?'+new URLSearchParams({...q,vnp_SecureHash:hash}));
-    // The fake database rejects reads here; any write would also be caught in dbCalls.
-    assert.equal(response.status,400);
-    assert.ok(dbCalls.some(c=>c.sql.startsWith('SELECT o.TotalAmount')));
-    assert.ok(dbCalls.every(c=>c.sql.startsWith('SELECT')));
+test('HTTP SePay status requires login and only exposes the owner order',async t=>{
+    const {base,token}=await server(t);
+    assert.equal((await fetch(base+'/api/sepay/orders/12')).status,401);
+    customDb=async(sql,args)=>{
+        if(sql.startsWith('SELECT UserId, IsActive'))return [[{UserId:7,IsActive:1,PasswordHash:'test-hash'}]];
+        if(sql.startsWith('SELECT o.OrderId,o.OrderCode'))return [Number(args[0])===12&&args[1]===7?[{OrderId:12,OrderCode:CODE,TotalAmount:'50000.00',StatusId:1,State:'pending'}]:[]];
+        if(sql.startsWith('SELECT COALESCE'))return [[{Received:20000}]];
+        if(sql.includes('DATE_FORMAT'))return [[{Since:null}]]; // no pending order → status must not call SePay
+        throw new Error('Unexpected query');
+    };
+    try {
+        const auth={headers:{Authorization:`Bearer ${token}`}};
+        const res=await fetch(base+'/api/sepay/orders/12',auth);assert.equal(res.status,200);
+        const data=await res.json();assert.equal(data.received,20000);assert.equal(data.transfer.amount,30000);assert.equal(data.transfer.content,CODE);
+        assert.equal((await fetch(base+'/api/sepay/orders/13',auth)).status,404);
+        assert.equal((await fetch(base+'/api/sepay/orders/abc',auth)).status,400);
+    } finally { customDb=null; }
 });
 
+
+test('background job never expires orders when SePay could not be read, and pays before expiring when it can',async()=>{
+    const controller=require('../src/controllers/sepayController');
+    const sepayService=require('../src/services/sepayService');
+    const realFetch=sepayService.fetchTransactions;
+    const db=paymentDb();
+    customDb=(sql,args)=>{
+        if(sql.includes('DATE_FORMAT'))return [[{Since:'2026-11-29 09:55:00'}]];
+        if(sql.startsWith('SELECT MAX(TransactionId)'))return [[{LastId:null}]];
+        return db.c.execute(sql,args);
+    };
+    try {
+        sepayService.fetchTransactions=async()=>{throw new Error('SEPAY_API_500');};
+        await assert.rejects(controller.tick());
+        assert.equal(db.state(),'pending');assert.equal(db.restores(),0);
+        sepayService.fetchTransactions=async cursor=>{assert.deepEqual(cursor,{dateMin:'2026-11-29 09:55:00'});return [tx(21,50000)];};
+        await controller.tick();
+        assert.equal(db.state(),'paid');assert.equal(db.restores(),0);
+    } finally { sepayService.fetchTransactions=realFetch;customDb=null; }
+});
 
 test('cart increment includes owner and atomically rejects concurrent stock or quantity overflow',async()=>{
     dbCalls=[];

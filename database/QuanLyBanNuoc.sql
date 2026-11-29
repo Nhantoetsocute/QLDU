@@ -225,7 +225,7 @@ CREATE TABLE IF NOT EXISTS PhuongThucThanhToan (
   IsActive         TINYINT(1)    NOT NULL DEFAULT 1,
 
   UNIQUE KEY UK_PaymentMethod_Name (TenPhuongThuc)
-) ENGINE=InnoDB COMMENT='Phương thức thanh toán — COD (id=1), VNPAY (id=2)';
+) ENGINE=InnoDB COMMENT='Phương thức thanh toán — COD (id=1), SEPAY (id=2)';
 
 
 CREATE TABLE IF NOT EXISTS OrderStatus (
@@ -264,7 +264,7 @@ CREATE TABLE IF NOT EXISTS Orders (
   UserId           BIGINT UNSIGNED NOT NULL,
   OrderDate        DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   TotalAmount      DECIMAL(12,2)   NOT NULL DEFAULT 0 COMMENT 'Tổng tiền sau giảm giá',
-  PaymentMethodId  BIGINT UNSIGNED NOT NULL           COMMENT '1=COD, 2=VNPAY',
+  PaymentMethodId  BIGINT UNSIGNED NOT NULL           COMMENT '1=COD, 2=SEPAY',
   StatusId         BIGINT UNSIGNED NOT NULL           COMMENT '1=preparing, 2=shipping, 3=completed, 4=cancelled',
   VoucherId        BIGINT UNSIGNED NULL,
   ReceiverName     VARCHAR(120)    NOT NULL           COMMENT 'Snapshot tên người nhận',
@@ -415,7 +415,7 @@ CREATE TABLE IF NOT EXISTS InvoiceDetail (
 
 -- ── Phương thức thanh toán ──
 INSERT INTO PhuongThucThanhToan (PaymentMethodId, TenPhuongThuc)
-VALUES (1, 'COD'), (2, 'VNPAY')
+VALUES (1, 'COD'), (2, 'SEPAY')
 ON DUPLICATE KEY UPDATE TenPhuongThuc = VALUES(TenPhuongThuc);
 
 -- ── Trạng thái đơn hàng ──
@@ -508,4 +508,17 @@ CREATE TABLE IF NOT EXISTS PaymentTransactions (
     TransactionNo VARCHAR(100) NULL,
     UpdatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT FK_PaymentTransactions_Orders FOREIGN KEY (OrderId) REFERENCES Orders(OrderId) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+-- Giao dịch lấy từ API SePay. TransactionId (id của SePay) chống ghi trùng và là vị trí đồng bộ tiếp theo.
+-- OrderId NULL = không khớp mã đơn (khách sửa nội dung): admin đối soát tay.
+CREATE TABLE IF NOT EXISTS SepayTransactions (
+    TransactionId BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    OrderId BIGINT UNSIGNED NULL,
+    Amount BIGINT UNSIGNED NOT NULL,
+    Content VARCHAR(255) NOT NULL DEFAULT '',
+    ReferenceCode VARCHAR(64) NULL,
+    ReceivedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY IDX_SepayTransactions_Order (OrderId),
+    CONSTRAINT FK_SepayTransactions_Orders FOREIGN KEY (OrderId) REFERENCES Orders(OrderId) ON DELETE RESTRICT
 ) ENGINE=InnoDB;

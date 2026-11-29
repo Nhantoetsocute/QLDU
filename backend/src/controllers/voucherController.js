@@ -41,7 +41,7 @@ exports.validateVoucher = async (req, res) => {
         const voucher = vouchers[0];
         if (orderAmount < Number(voucher.minOrder)) {
             return res.status(400).json({
-                error: `Đơn hàng tối thiểu ${voucher.minOrder.toLocaleString('vi-VN')}đ để dùng mã này`,
+                error: `Đơn hàng tối thiểu ${Number(voucher.minOrder).toLocaleString('vi-VN')}đ để dùng mã này`,
                 minOrder: voucher.minOrder
             });
         }
