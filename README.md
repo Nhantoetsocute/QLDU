@@ -1,6 +1,8 @@
 # QuanLyBanNuoc (QLDU)
 
 Ứng dụng quản lý bán nước — React Native (Expo) + Node.js Express + MySQL.
+
+Chatbot tư vấn dùng Google Gemini và chạy trực tiếp trong Expo Go. Xem [hướng dẫn cấu hình, chạy và kiểm thử chatbot](docs/GEMINI_CHATBOT.md).
 ## Thành viên nhóm
 
 | STT | Họ và tên | MSSV |
@@ -14,7 +16,7 @@
 
 | Công cụ        | Phiên bản       | Ghi chú                        |
 | -------------- | --------------- | ------------------------------ |
-| **Node.js**    | ≥ 18            | [nodejs.org](https://nodejs.org) |
+| **Node.js**    | 24 LTS            | [nodejs.org](https://nodejs.org); xem `.nvmrc` |
 | **MySQL**      | ≥ 8.0           | Có sẵn trong XAMPP             |
 | **XAMPP**      | Bất kì          | Bật Apache + MySQL             |
 | **Expo CLI**   | Cài qua npx     | Không cần cài global           |
@@ -68,6 +70,12 @@ npm start
 
 Scan QR code bằng app **Expo Go** trên điện thoại (cùng mạng WiFi với máy tính).
 
+Dự án dùng Expo SDK 58. Dùng Expo Go hỗ trợ SDK 58 trên điện thoại.
+Chạy `npm start` để hiện QR cho Expo Go qua mạng LAN và xóa cache cũ.
+Dự án yêu cầu Node 24.3 trở lên. Lệnh khởi chạy tự chọn Node 24 từ `.nvmrc`,
+các đường dẫn cài phổ biến hoặc `QLDU_NODE_BIN`; nếu chưa có runtime phù hợp,
+cài Node 24 rồi chạy lại. Có thể kiểm tra bằng `node --version`.
+
 ---
 
 ## Cấu trúc dự án
@@ -115,7 +123,10 @@ QLDU/
 | POST   | `/api/orders`                   | ✅   | Tạo đơn hàng (COD)       |
 | GET    | `/api/orders`                   | ✅   | Lịch sử đơn hàng         |
 | PUT    | `/api/orders/:id/cancel`        | ✅   | Hủy đơn hàng             |
-| POST   | `/api/vnpay/create-payment-url` | ✅   | Tạo link thanh toán VNPay |
+| POST   | `/api/sepay/create-payment`     | ✅   | Tạo đơn + QR chuyển khoản SePay |
+| GET    | `/api/sepay/orders/:id`         | ✅   | Trạng thái / số tiền còn thiếu |
+| POST   | `/api/sepay/orders/:id/cancel`  | ✅   | Hủy đơn chưa chuyển khoản |
+
 
 ---
 
@@ -131,10 +142,11 @@ Xem file `backend/.env.example` để biết tất cả biến cần thiết.
 | `DB_PASSWORD`     | MySQL password (mặc định: rỗng)        |
 | `DB_NAME`         | Tên database                            |
 | `JWT_SECRET`      | Secret key cho JWT token               |
-| `VNP_TMN_CODE`    | Mã TMN từ VNPay Sandbox               |
-| `VNP_HASH_SECRET` | Hash secret từ VNPay Sandbox           |
-| `VNP_HOST`        | VNPay gateway URL                      |
-| `VNP_TEST_MODE`   | `true` = sandbox, `false` = production |
+| `SEPAY_BANK`        | Mã ngân hàng VietQR (MB Bank = `MBBank`) |
+| `SEPAY_ACCOUNT_NUMBER` | Số tài khoản nhận tiền (đã liên kết SePay) |
+| `SEPAY_ACCOUNT_NAME` | Tên chủ tài khoản, không dấu (tùy chọn) |
+| `SEPAY_API_TOKEN`   | API Token SePay — backend tự lấy giao dịch, không cần webhook/public server |
+| `SEPAY_PAYMENT_PREFIX` | Từ khóa mã thanh toán (2–5 chữ cái, mặc định `QLDU`) |
 
 ---
 
@@ -148,4 +160,3 @@ npm run setup    # reset-db + seed (chạy 1 lần khi mới clone)
 ```
 
 ---
-

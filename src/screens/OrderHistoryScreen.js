@@ -1,3 +1,5 @@
+import LoadingIndicator from '../components/LoadingIndicator';
+import BackgroundImage from '../components/BackgroundImage';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   View,
@@ -9,8 +11,6 @@ import {
   Image,
   Animated,
   StatusBar,
-  ImageBackground,
-  ActivityIndicator,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -107,7 +107,7 @@ const OrderHistoryScreen = ({ navigation, route }) => {
     fetchOrders();
   }, [fetchOrders]);
 
-  // Khi navigate từ Checkout/VNPay với newOrder param → refresh danh sách
+  // Khi navigate từ Checkout/SePay với newOrder param → refresh danh sách
   useEffect(() => {
     if (route?.params?.newOrder || route?.params?.refresh) {
       fetchOrders();
@@ -224,7 +224,7 @@ const OrderHistoryScreen = ({ navigation, route }) => {
     <View style={[styles.container, { backgroundColor: colors.background }] }>
       <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} translucent backgroundColor="transparent" />
       
-      <ImageBackground
+      <BackgroundImage
         source={{ uri: 'https://images.unsplash.com/photo-1514432324607-a2c522b4ae12?q=80&w=800' }}
         style={styles.backgroundImage}
       >
@@ -268,13 +268,17 @@ const OrderHistoryScreen = ({ navigation, route }) => {
 
           {/* DANH SÁCH ĐƠN HÀNG */}
           <Animated.FlatList
+            refreshing={isLoading}
+            onRefresh={fetchOrders}
             data={filteredOrders}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.listContainer}
             showsVerticalScrollIndicator={false}
             style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}
             renderItem={renderOrderCard}
-            ListEmptyComponent={() => (
+            ListEmptyComponent={() => isLoading ? (
+              <LoadingIndicator label="Đang tải đơn hàng..." />
+            ) : (
               <View style={styles.emptyContainer}>
                 <Ionicons name="receipt-outline" size={60} color="rgba(212, 175, 55, 0.3)" />
                 <Text style={[styles.emptyTitle, { color: ui.textPrimary }]}>Chưa có giao dịch</Text>
@@ -286,7 +290,7 @@ const OrderHistoryScreen = ({ navigation, route }) => {
             )}
           />
         </SafeAreaView>
-      </ImageBackground>
+      </BackgroundImage>
     </View>
   );
 };
@@ -294,7 +298,7 @@ const OrderHistoryScreen = ({ navigation, route }) => {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0A0A0A' },
   backgroundImage: { flex: 1, resizeMode: 'cover' },
-  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(15, 15, 15, 0.92)' }, // Tối và mịn hơn
+  overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(15, 15, 15, 0.92)' }, // Tối và mịn hơn
   
   // Header
   header: {

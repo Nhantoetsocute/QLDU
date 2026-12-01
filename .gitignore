@@ -38,3 +38,12 @@ android/app/build/
 ios/build/
 backend/dist/
 coverage/
+node_modules
+node_modules
+node_modules
+
+# Runtime user uploads (personal data)
+backend/public/avatars/
+
+# Encryption keys and encrypted migration backups (never publish)
+backend/.private/

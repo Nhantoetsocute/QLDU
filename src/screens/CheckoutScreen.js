@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -18,12 +19,13 @@ import { useAppTheme } from '../theme/ThemeContext';
 import { useCart } from '../context/CartContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import { apiUrl } from '../config/api';
+import { checkVoucher } from '../services/voucherService';
 
 const formatPrice = (price) => `${price.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')} đ`;
 
 const paymentMethods = [
   { id: 1, key: 'cod', name: 'Thanh toán khi nhận hàng', icon: 'cash-outline', desc: 'Trả tiền mặt cho shipper' },
-  { id: 2, key: 'vnpay', name: 'VNPAY', icon: 'card-outline', desc: 'Ví điện tử, QR, thẻ ngân hàng' },
+  { id: 2, key: 'sepay', name: 'SePay', icon: 'card-outline', desc: 'Chuyển khoản qua mã QR ngân hàng' },
 ];
 
 const CheckoutScreen = ({ navigation }) => {
@@ -37,8 +39,9 @@ const CheckoutScreen = ({ navigation }) => {
   const [note, setNote] = useState('');
   const [selectedPayment, setSelectedPayment] = useState(1);
   const [voucherCode, setVoucherCode] = useState('');
-  const [discount, setDiscount] = useState(0);
+  const [appliedVoucher, setAppliedVoucher] = useState(null); // { id, code, discount } confirmed by the server
   const [isLoading, setIsLoading] = useState(false);
+  const [voucherLoading, setVoucherLoading] = useState(false);
   const [addressFocused, setAddressFocused] = useState(false);
 
   const ui = {
@@ -53,32 +56,30 @@ const CheckoutScreen = ({ navigation }) => {
   };
 
   const subtotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const shippingFee = subtotal >= 200000 ? 0 : 15000;
+  const shippingFee = subtotal >= 200000 ? 0 : 15000; // same rule the server charges (orderSecurityService)
+  const discount = appliedVoucher?.discount || 0;
   const total = Math.max(0, subtotal + shippingFee - discount);
 
+  // A discount computed for another subtotal is no longer what the server will charge.
+  useEffect(() => { setAppliedVoucher(null); }, [subtotal]);
+
   const handleApplyVoucher = async () => {
-    if (!voucherCode.trim()) return;
+    if (!voucherCode.trim() || voucherLoading || isLoading) return;
+    setVoucherLoading(true);
     try {
-      const res = await fetch(apiUrl('/api/vouchers'));
-      const vouchers = await res.json();
-      const found = vouchers.find(v => v.code?.toLowerCase() === voucherCode.trim().toLowerCase());
-      if (found) {
-        const discountAmt = found.discount || Math.round(subtotal * (found.percentage || 0) / 100);
-        if (found.minOrder && subtotal < found.minOrder) {
-          Alert.alert('Không đủ điều kiện', `Đơn hàng tối thiểu ${formatPrice(found.minOrder)} để dùng mã này.`);
-          return;
-        }
-        setDiscount(discountAmt);
-        Alert.alert('Thành công!', `Đã áp dụng giảm ${formatPrice(discountAmt)}`);
-      } else {
-        Alert.alert('Mã không hợp lệ', 'Vui lòng kiểm tra lại mã voucher.');
-      }
+      const voucher = await checkVoucher(voucherCode, subtotal);
+      setAppliedVoucher(voucher);
+      Alert.alert('Thành công!', `Đã áp dụng giảm ${formatPrice(voucher.discount)}`);
     } catch (e) {
-      Alert.alert('Lỗi', 'Không thể kiểm tra voucher. Hãy thử lại sau.');
+      setAppliedVoucher(null);
+      Alert.alert('Không áp dụng được voucher', e.message);
+    } finally {
+      setVoucherLoading(false);
     }
   };
 
   const handleOrder = async () => {
+    if (isLoading || voucherLoading) return;
     if (!receiverName.trim() || !receiverPhone.trim() || !deliveryAddress.trim()) {
       Alert.alert('Thiếu thông tin', 'Vui lòng nhập đầy đủ Tên, SĐT và Địa chỉ.');
       return;
@@ -90,16 +91,16 @@ const CheckoutScreen = ({ navigation }) => {
 
     const paymentMethod = paymentMethods.find(p => p.id === selectedPayment);
 
-    // For VNPAY, navigate to VNPay screen — backend se tao don hang
+    // For SePay, navigate to SePay screen — backend se tao don hang
     if (selectedPayment === 2) {
-      navigation.navigate('VNPayScreen', {
+      navigation.navigate('SePayScreen', {
         amount: total,
         orderInfo: `Thanh toan don hang`,
         receiverName: receiverName.trim(),
         receiverPhone: receiverPhone.trim(),
         deliveryAddress: deliveryAddress.trim(),
         note: note.trim(),
-        voucherId: null,
+        voucherId: appliedVoucher?.id ?? null,
         cartItems: cartItems.map(item => ({
           productId: item.productId || item.id,
           id: item.id,
@@ -126,7 +127,7 @@ const CheckoutScreen = ({ navigation }) => {
           receiverPhone: receiverPhone.trim(),
           deliveryAddress: deliveryAddress.trim(),
           note: note.trim(),
-          voucherId: null,
+          voucherId: appliedVoucher?.id ?? null,
           items: cartItems.map(item => ({
             productId: item.productId || item.id,
             id: item.id,
@@ -316,12 +317,18 @@ const CheckoutScreen = ({ navigation }) => {
                 autoCapitalize="characters"
                 value={voucherCode}
                 onChangeText={setVoucherCode}
+                editable={!voucherLoading && !isLoading}
               />
               <TouchableOpacity
-                style={[styles.voucherBtn, { backgroundColor: ui.accent }]}
+                style={[styles.voucherBtn, { backgroundColor: ui.accent }, (voucherLoading || isLoading) && { opacity: 0.7 }]}
                 onPress={handleApplyVoucher}
+                disabled={voucherLoading || isLoading}
+                accessibilityLabel="Áp dụng mã giảm giá"
+                accessibilityState={{ busy: voucherLoading, disabled: voucherLoading || isLoading }}
               >
-                <Text style={styles.voucherBtnText}>Áp dụng</Text>
+                {voucherLoading ? (
+                  <ActivityIndicator color={styles.voucherBtnText.color} accessibilityLabel="Đang kiểm tra mã giảm giá" />
+                ) : <Text style={styles.voucherBtnText}>Áp dụng</Text>}
               </TouchableOpacity>
             </View>
           </View>
@@ -365,14 +372,14 @@ const CheckoutScreen = ({ navigation }) => {
             <Text style={[styles.bottomItems, { color: ui.subText }]}>{cartItems.length} sản phẩm</Text>
           </View>
           <TouchableOpacity
-            style={[styles.orderBtn, { backgroundColor: ui.accent }, isLoading && { opacity: 0.7 }]}
+            style={[styles.orderBtn, { backgroundColor: ui.accent }, (isLoading || voucherLoading) && { opacity: 0.7 }]}
             onPress={handleOrder}
-            disabled={isLoading}
+            disabled={isLoading || voucherLoading}
             activeOpacity={0.8}
           >
-            <Text style={styles.orderBtnText}>
-              {isLoading ? 'ĐANG XỬ LÝ...' : 'ĐẶT HÀNG'}
-            </Text>
+            {isLoading ? (
+              <ActivityIndicator color={styles.orderBtnText.color} accessibilityLabel="Đang đặt hàng" />
+            ) : <Text style={styles.orderBtnText}>ĐẶT HÀNG</Text>}
           </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>

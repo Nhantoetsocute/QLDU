@@ -8,7 +8,7 @@
 -- Ngày tạo: 21/04/2026
 -- =============================================
 
-DROP DATABASE IF EXISTS QuanLyBanNuoc;
+
 
 CREATE DATABASE QuanLyBanNuoc
   CHARACTER SET utf8mb4
@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS Users (
   AvatarUrl     VARCHAR(500)  NULL                 COMMENT 'Đường dẫn tương đối, VD: /avatars/abc.jpg',
   OTPCode       VARCHAR(10)   NULL                 COMMENT 'Mã OTP (quên mật khẩu)',
   OTPExpiry     DATETIME      NULL                 COMMENT 'Thời gian hết hạn OTP',
+  FailedLoginAttempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  FirstFailedLoginAt DATETIME NULL,
+  LastFailedLoginAt DATETIME NULL,
+  LockedUntil DATETIME NULL,
+  LoginLockDurationSeconds INT UNSIGNED NOT NULL DEFAULT 0,
   IsActive      TINYINT(1)    NOT NULL DEFAULT 1   COMMENT '1=hoạt động, 0=bị khóa',
   CreatedAt     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UpdatedAt     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -220,7 +225,7 @@ CREATE TABLE IF NOT EXISTS PhuongThucThanhToan (
   IsActive         TINYINT(1)    NOT NULL DEFAULT 1,
 
   UNIQUE KEY UK_PaymentMethod_Name (TenPhuongThuc)
-) ENGINE=InnoDB COMMENT='Phương thức thanh toán — COD (id=1), VNPAY (id=2)';
+) ENGINE=InnoDB COMMENT='Phương thức thanh toán — COD (id=1), SEPAY (id=2)';
 
 
 CREATE TABLE IF NOT EXISTS OrderStatus (
@@ -259,7 +264,7 @@ CREATE TABLE IF NOT EXISTS Orders (
   UserId           BIGINT UNSIGNED NOT NULL,
   OrderDate        DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   TotalAmount      DECIMAL(12,2)   NOT NULL DEFAULT 0 COMMENT 'Tổng tiền sau giảm giá',
-  PaymentMethodId  BIGINT UNSIGNED NOT NULL           COMMENT '1=COD, 2=VNPAY',
+  PaymentMethodId  BIGINT UNSIGNED NOT NULL           COMMENT '1=COD, 2=SEPAY',
   StatusId         BIGINT UNSIGNED NOT NULL           COMMENT '1=preparing, 2=shipping, 3=completed, 4=cancelled',
   VoucherId        BIGINT UNSIGNED NULL,
   ReceiverName     VARCHAR(120)    NOT NULL           COMMENT 'Snapshot tên người nhận',
@@ -410,7 +415,7 @@ CREATE TABLE IF NOT EXISTS InvoiceDetail (
 
 -- ── Phương thức thanh toán ──
 INSERT INTO PhuongThucThanhToan (PaymentMethodId, TenPhuongThuc)
-VALUES (1, 'COD'), (2, 'VNPAY')
+VALUES (1, 'COD'), (2, 'SEPAY')
 ON DUPLICATE KEY UPDATE TenPhuongThuc = VALUES(TenPhuongThuc);
 
 -- ── Trạng thái đơn hàng ──
@@ -495,3 +500,25 @@ ON DUPLICATE KEY UPDATE Capacity = VALUES(Capacity);
 -- HOÀN TẤT
 -- =========================================================
 SELECT 'QuanLyBanNuoc database created successfully!' AS Message;
+
+-- Trạng thái thanh toán tách khỏi trạng thái giao hàng (migration bảo mật 07/11/2026).
+CREATE TABLE IF NOT EXISTS PaymentTransactions (
+    OrderId BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    State ENUM('pending','paid','failed') NOT NULL DEFAULT 'pending',
+    TransactionNo VARCHAR(100) NULL,
+    UpdatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT FK_PaymentTransactions_Orders FOREIGN KEY (OrderId) REFERENCES Orders(OrderId) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+-- Giao dịch lấy từ API SePay. TransactionId (id của SePay) chống ghi trùng và là vị trí đồng bộ tiếp theo.
+-- OrderId NULL = không khớp mã đơn (khách sửa nội dung): admin đối soát tay.
+CREATE TABLE IF NOT EXISTS SepayTransactions (
+    TransactionId BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    OrderId BIGINT UNSIGNED NULL,
+    Amount BIGINT UNSIGNED NOT NULL,
+    Content VARCHAR(255) NOT NULL DEFAULT '',
+    ReferenceCode VARCHAR(64) NULL,
+    ReceivedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY IDX_SepayTransactions_Order (OrderId),
+    CONSTRAINT FK_SepayTransactions_Orders FOREIGN KEY (OrderId) REFERENCES Orders(OrderId) ON DELETE RESTRICT
+) ENGINE=InnoDB;

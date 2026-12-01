@@ -1,5 +1,7 @@
+import BackgroundImage from '../components/BackgroundImage';
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   TextInput,
@@ -9,7 +11,6 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
-  ImageBackground,
   Dimensions,
   Animated,
   StatusBar,
@@ -88,7 +89,7 @@ const MagicalBackground = () => {
       size={10 + Math.random() * 15} 
     />
   ));
-  return <View style={StyleSheet.absoluteFillObject} pointerEvents="none">{stars}</View>;
+  return <View style={StyleSheet.absoluteFill} pointerEvents="none">{stars}</View>;
 };
 
 
@@ -101,6 +102,8 @@ const ForgotPasswordScreen = ({ navigation }) => {
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
 
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -117,10 +120,12 @@ const ForgotPasswordScreen = ({ navigation }) => {
   };
 
   const handleRequestOTP = async () => {
+    if (isLoading) return;
     if (!email) {
       Alert.alert('Lỗi', 'Vui lòng nhập email');
       return;
     }
+    setIsLoading(true);
     try {
       const res = await fetch(apiUrl('/api/auth/forgot-password'), {
         method: 'POST',
@@ -133,14 +138,18 @@ const ForgotPasswordScreen = ({ navigation }) => {
       animateStepChange(2);
     } catch (error) {
       Alert.alert('Lỗi', error.message);
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const handleVerifyOTP = async () => {
+    if (isLoading) return;
     if (!otp || otp.length !== 6) {
       Alert.alert('Lỗi', 'Vui lòng nhập đủ 6 số OTP');
       return;
     }
+    setIsLoading(true);
     try {
       const res = await fetch(apiUrl('/api/auth/verify-otp'), {
         method: 'POST',
@@ -152,10 +161,13 @@ const ForgotPasswordScreen = ({ navigation }) => {
       animateStepChange(3);
     } catch (error) {
       Alert.alert('Lỗi', error.message);
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const handleResetPassword = async () => {
+    if (isLoading) return;
     if (!newPassword || !confirmPassword) {
       Alert.alert('Lỗi', 'Vui lòng nhập đầy đủ thông tin');
       return;
@@ -164,6 +176,7 @@ const ForgotPasswordScreen = ({ navigation }) => {
       Alert.alert('Lỗi', 'Mật khẩu xác nhận không trùng khớp');
       return;
     }
+    setIsLoading(true);
     try {
       const res = await fetch(apiUrl('/api/auth/reset-password'), {
         method: 'POST',
@@ -171,16 +184,25 @@ const ForgotPasswordScreen = ({ navigation }) => {
         body: JSON.stringify({ email, otp, newPassword })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Có lỗi xảy ra');
+      if (!res.ok) {
+        if (data.code === 'WEAK_PASSWORD' || data.error?.startsWith('Mật khẩu')) {
+          setPasswordError(data.error || 'Mật khẩu cần dài ít nhất 12 ký tự và không phổ biến hoặc bị lộ.');
+          return;
+        }
+        throw new Error(data.error || 'Có lỗi xảy ra');
+      }
       Alert.alert('Thành công', 'Khôi phục mật khẩu thành công!', [
         { text: 'Đăng nhập', onPress: () => navigation?.navigate('Login') }
       ]);
     } catch (error) {
       Alert.alert('Lỗi', error.message);
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const handleBack = () => {
+    if (isLoading) return;
     if (step > 1) {
       animateStepChange(step - 1);
     } else {
@@ -194,7 +216,7 @@ const ForgotPasswordScreen = ({ navigation }) => {
         <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} translucent backgroundColor="transparent" />
         
         {/* Nền ảnh máy pha cà phê sang trọng */}
-        <ImageBackground
+        <BackgroundImage
           source={{ uri: 'https://images.unsplash.com/photo-1511920170033-f8396924c348?q=80&w=800&auto=format&fit=crop' }}
           style={styles.backgroundImage}
         >
@@ -208,7 +230,7 @@ const ForgotPasswordScreen = ({ navigation }) => {
             >
               {/* Header Nút Back */}
               <View style={styles.header}>
-                <TouchableOpacity style={styles.backButton} onPress={handleBack}>
+                <TouchableOpacity style={styles.backButton} onPress={handleBack} disabled={isLoading}>
                   <Ionicons name="chevron-back" size={32} color="#D4AF37" />
                 </TouchableOpacity>
               </View>
@@ -233,11 +255,20 @@ const ForgotPasswordScreen = ({ navigation }) => {
                       autoCapitalize="none"
                       value={email}
                       onChangeText={setEmail}
+                      editable={!isLoading}
                     />
                   </View>
 
-                  <TouchableOpacity style={styles.mainButton} onPress={handleRequestOTP}>
-                    <Text style={styles.mainButtonText}>GỬI MÃ XÁC THỰC</Text>
+                  <TouchableOpacity
+                    style={[styles.mainButton, isLoading && styles.buttonDisabled]}
+                    onPress={handleRequestOTP}
+                    disabled={isLoading}
+                    accessibilityLabel="Gửi mã xác thực"
+                    accessibilityState={{ busy: isLoading, disabled: isLoading }}
+                  >
+                    {isLoading ? (
+                      <ActivityIndicator color={styles.mainButtonText.color} accessibilityLabel="Đang gửi mã xác thực" />
+                    ) : <Text style={styles.mainButtonText}>GỬI MÃ XÁC THỰC</Text>}
                   </TouchableOpacity>
                 </View>
               )}
@@ -261,11 +292,20 @@ const ForgotPasswordScreen = ({ navigation }) => {
                       maxLength={6}
                       value={otp}
                       onChangeText={setOtp}
+                      editable={!isLoading}
                     />
                   </View>
 
-                  <TouchableOpacity style={styles.mainButton} onPress={handleVerifyOTP}>
-                    <Text style={styles.mainButtonText}>TIẾP TỤC</Text>
+                  <TouchableOpacity
+                    style={[styles.mainButton, isLoading && styles.buttonDisabled]}
+                    onPress={handleVerifyOTP}
+                    disabled={isLoading}
+                    accessibilityLabel="Xác thực mã OTP"
+                    accessibilityState={{ busy: isLoading, disabled: isLoading }}
+                  >
+                    {isLoading ? (
+                      <ActivityIndicator color={styles.mainButtonText.color} accessibilityLabel="Đang xác thực mã OTP" />
+                    ) : <Text style={styles.mainButtonText}>TIẾP TỤC</Text>}
                   </TouchableOpacity>
                 </View>
               )}
@@ -286,12 +326,15 @@ const ForgotPasswordScreen = ({ navigation }) => {
                       placeholderTextColor="#A9A9A9"
                       secureTextEntry={!showNewPassword}
                       value={newPassword}
-                      onChangeText={setNewPassword}
+                      onChangeText={(value) => { setNewPassword(value); setPasswordError(''); }}
+                      editable={!isLoading}
                     />
-                    <TouchableOpacity onPress={() => setShowNewPassword(!showNewPassword)}>
+                    <TouchableOpacity onPress={() => setShowNewPassword(!showNewPassword)} disabled={isLoading}>
                       <Ionicons name={showNewPassword ? 'eye-outline' : 'eye-off-outline'} size={20} color="#D4AF37" />
                     </TouchableOpacity>
                   </View>
+                  <Text style={styles.passwordHint}>Dùng cụm mật khẩu dài và riêng biệt; backend sẽ kiểm tra mật khẩu phổ biến hoặc đã bị lộ.</Text>
+                  {!!passwordError && <Text accessibilityLiveRegion="polite" style={styles.passwordError}>{passwordError}</Text>}
 
                   <View style={styles.inputWrapper}>
                     <Ionicons name="lock-closed-outline" size={20} color="#D4AF37" style={styles.inputIcon} />
@@ -302,14 +345,23 @@ const ForgotPasswordScreen = ({ navigation }) => {
                       secureTextEntry={!showConfirmPassword}
                       value={confirmPassword}
                       onChangeText={setConfirmPassword}
+                      editable={!isLoading}
                     />
-                    <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)}>
+                    <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} disabled={isLoading}>
                       <Ionicons name={showConfirmPassword ? 'eye-outline' : 'eye-off-outline'} size={20} color="#D4AF37" />
                     </TouchableOpacity>
                   </View>
 
-                  <TouchableOpacity style={styles.mainButton} onPress={handleResetPassword}>
-                    <Text style={styles.mainButtonText}>HOÀN TẤT ĐỔI MẬT KHẨU</Text>
+                  <TouchableOpacity
+                    style={[styles.mainButton, isLoading && styles.buttonDisabled]}
+                    onPress={handleResetPassword}
+                    disabled={isLoading}
+                    accessibilityLabel="Hoàn tất đổi mật khẩu"
+                    accessibilityState={{ busy: isLoading, disabled: isLoading }}
+                  >
+                    {isLoading ? (
+                      <ActivityIndicator color={styles.mainButtonText.color} accessibilityLabel="Đang đổi mật khẩu" />
+                    ) : <Text style={styles.mainButtonText}>HOÀN TẤT ĐỔI MẬT KHẨU</Text>}
                   </TouchableOpacity>
                 </View>
               )}
@@ -317,7 +369,7 @@ const ForgotPasswordScreen = ({ navigation }) => {
               </Animated.View>
             </KeyboardAvoidingView>
           </SafeAreaView>
-        </ImageBackground>
+        </BackgroundImage>
       </View>
     </TouchableWithoutFeedback>
   );
@@ -332,7 +384,7 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
   },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(20, 15, 10, 0.75)', // Nền tối ám chút nâu đen
   },
   header: {
@@ -398,6 +450,8 @@ const styles = StyleSheet.create({
   inputIcon: {
     marginRight: 10,
   },
+  passwordHint: { color: '#E0E0E0', fontSize: 12, lineHeight: 18, marginTop: -8, marginBottom: 12 },
+  passwordError: { color: '#FF9A9A', fontSize: 13, lineHeight: 19, marginBottom: 12 },
   input: {
     flex: 1,
     fontSize: 15,
@@ -422,6 +476,7 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     letterSpacing: 1.2,
   },
+  buttonDisabled: { opacity: 0.7 },
 });
 
 export default ForgotPasswordScreen;
