@@ -10,7 +10,9 @@ const pool = mysql.createPool({
     database: process.env.DB_NAME,
     waitForConnections: true,
     connectionLimit: 10,
-    queueLimit: 0,
+    queueLimit: 50,
+    connectTimeout: 10000,
+    multipleStatements: false,
     // Tối ưu: Tự động giải phóng connection không dùng
     idleTimeout: 60000,       // đóng connection idle sau 60s
     enableKeepAlive: true,     // giữ kết nối TCP sống

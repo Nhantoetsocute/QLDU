@@ -1,19 +1,47 @@
 # Review domain and certificate paths before installing this example.
 # Restrict the Node process to 127.0.0.1:3000 and set TRUST_PROXY=loopback.
+# Place the limit_*_zone directives in the http {} block of nginx.conf.
+limit_req_zone $binary_remote_addr zone=qldu_api:10m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=qldu_auth:10m rate=5r/m;
+limit_conn_zone $binary_remote_addr zone=qldu_conn:10m;
+
 server {
     listen 80;
     server_name api.example.com;
+    server_tokens off;
     return 308 https://api.example.com$request_uri;
 }
 server {
     listen 443 ssl;
     server_name api.example.com;
+    server_tokens off;
     ssl_certificate /etc/letsencrypt/live/api.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/api.example.com/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     client_max_body_size 6m;
-    location / {
+    client_header_timeout 10s;
+    client_body_timeout 15s;
+    send_timeout 15s;
+    limit_conn qldu_conn 20;
+    limit_req_status 429;
+
+    location /api/auth/ {
+        limit_req zone=qldu_auth burst=10 nodelay;
         proxy_pass http://127.0.0.1:3000;
+        proxy_read_timeout 20s;
+        proxy_connect_timeout 5s;
+        proxy_set_header Host api.example.com;
+        # Replace forwarded headers, never append values supplied by the client.
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    location / {
+        limit_req zone=qldu_api burst=30 nodelay;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_read_timeout 25s;
+        proxy_connect_timeout 5s;
         proxy_set_header Host api.example.com;
         # Replace forwarded headers, never append values supplied by the client.
         proxy_set_header X-Forwarded-Proto https;

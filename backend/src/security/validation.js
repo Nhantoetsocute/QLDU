@@ -74,13 +74,17 @@ function validate(schema) { return (req,res,next) => { try { req.body=schemas[sc
 function paramId(req,res,next) { try { req.params.id=String(id(req.params.id)); next(); } catch(e) { next(e); } }
 function foodQuery(req,res,next) {
     try {
-        fields(req.query,['page','limit','categoryId','search']);
-        const page=req.query.page === undefined ? 1 : id(req.query.page);
-        const limit=req.query.limit === undefined ? 50 : id(req.query.limit);
+        const raw = req.query || {};
+        fields(raw,['page','limit','categoryId','search']);
+        const page=raw.page === undefined ? 1 : id(raw.page);
+        const limit=raw.limit === undefined ? 50 : id(raw.limit);
         if (page > 10000 || limit > 100) fail('Phân trang không hợp lệ.');
-        req.query.page=page; req.query.limit=limit;
-        if (req.query.categoryId !== undefined) req.query.categoryId=id(req.query.categoryId);
-        if (req.query.search !== undefined) req.query.search=text(req.query.search,100,0);
+        const validated = { page, limit };
+        if (raw.categoryId !== undefined) validated.categoryId=id(raw.categoryId);
+        if (raw.search !== undefined) validated.search=text(raw.search,100,0);
+        // Express 5 defines req.query as a getter returning a fresh object per read,
+        // so attach the canonicalized query explicitly for downstream handlers.
+        req.validatedQuery = validated;
         next();
     } catch(e) { next(e); }
 }

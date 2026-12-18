@@ -14,10 +14,14 @@ exports.getCategories = async (req, res) => {
 };
 
 // Lấy danh sách món ăn — Tối ưu: thêm phân trang, sắp xếp
+const escapeLike = (value) => String(value).replace(/[\\%_]/g, '\\$&');
+
 exports.getFoods = async (req, res) => {
     try {
-        const { categoryId, search, page = 1, limit = 50 } = req.query;
-        const offset = (Math.max(1, parseInt(page)) - 1) * parseInt(limit);
+        const { categoryId, search, page = 1, limit = 50 } = req.validatedQuery || req.query;
+        const safePage = Math.max(1, parseInt(page, 10) || 1);
+        const safeLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+        const offset = (safePage - 1) * safeLimit;
 
         let sql = `
             SELECT f.FoodId, f.FoodName, f.BasePrice, f.DiscountPercent, f.Stock,
@@ -34,12 +38,12 @@ exports.getFoods = async (req, res) => {
         }
 
         if (search) {
-            sql += " AND f.FoodName LIKE ?";
-            params.push(`%${search}%`);
+            sql += " AND f.FoodName LIKE ? ESCAPE '\\\\'";
+            params.push(`%${escapeLike(search)}%`);
         }
 
         sql += " ORDER BY f.FoodName LIMIT ? OFFSET ?";
-        params.push(parseInt(limit), offset);
+        params.push(safeLimit, offset);
 
         // Use escaped query parameters: some MySQL versions reject numeric
         // LIMIT/OFFSET parameters in the prepared-statement protocol.

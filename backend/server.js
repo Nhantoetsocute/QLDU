@@ -64,6 +64,8 @@ app.use((req, res, next) => {
 
 // ======== ROUTES ========
 const PORT = process.env.PORT || 3000;
+const { createApiRateLimit } = require('./src/middleware/apiRateLimit');
+app.use('/api', createApiRateLimit({ limit: 120, windowMs: 60 * 1000 }));
 
 app.use('/api/auth', authRoutes);     // /api/auth/register, /api/auth/login
 app.use('/api/privacy', require('./src/routes/privacyRoutes')());
@@ -106,6 +108,10 @@ require('./src/security/storageReadiness').assertStorageReady(pool).then(() => {
         // Pull new SePay transfers, then release stock of orders left unpaid; errors are logged, never crash the server.
         setInterval(() => require('./src/controllers/sepayController').tick().catch(e => console.error('SEPAY_SYNC:', e.code || e.message)), 15_000).unref();
     });
+    // Tighten HTTP timeouts to mitigate Slowloris / slow-client DoS while keeping headroom for Gemini (12s) and SePay (8s).
+    server.requestTimeout = 30_000;
+    server.headersTimeout = 15_000;
+    server.keepAliveTimeout = 5_000;
 }).catch(async error => {
     console.error('Không thể khởi động storage:', error.code || 'STORAGE_NOT_READY');
     await pool.end();
