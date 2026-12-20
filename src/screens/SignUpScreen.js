@@ -21,6 +21,7 @@ import {
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../theme/ThemeContext';
 import { apiUrl } from '../config/api';
+import CaptchaField, { EMPTY_CAPTCHA } from '../components/CaptchaField';
 
 const { width, height } = Dimensions.get('window');
 
@@ -99,10 +100,16 @@ const SignUpScreen = ({ navigation }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [captcha, setCaptcha] = useState(EMPTY_CAPTCHA);
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   const handleRegister = async () => {
     if (!fullName || !email || !password) {
       Alert.alert("Lỗi", "Vui lòng nhập đầy đủ Tên, Email và Mật khẩu!");
+      return;
+    }
+    if (!captcha.captcha) {
+      Alert.alert("Lỗi", "Vui lòng nhập mã xác nhận!");
       return;
     }
 
@@ -119,7 +126,8 @@ const SignUpScreen = ({ navigation }) => {
           userName: fullName,
           email: email,
           password: password,
-          phone: phone
+          phone: phone,
+          ...captcha
         }),
         signal: controller.signal
       });
@@ -145,6 +153,7 @@ const SignUpScreen = ({ navigation }) => {
       }
     } finally {
       clearTimeout(timeoutId);
+      setCaptchaKey((key) => key + 1);
       setIsLoading(false);
     }
   };
@@ -238,6 +247,7 @@ const SignUpScreen = ({ navigation }) => {
               </View>
               <Text style={styles.passwordHint}>Dùng cụm mật khẩu dài, riêng biệt; tránh thông tin cá nhân và mật khẩu đã dùng ở nơi khác. Không cần ép dùng một loại ký tự cụ thể.</Text>
               {!!passwordError && <Text accessibilityLiveRegion="polite" style={styles.passwordError}>{passwordError}</Text>}
+              <CaptchaField value={captcha} onChange={setCaptcha} refreshKey={captchaKey} disabled={isLoading} />
 
               <TouchableOpacity 
                 style={[styles.submitButton, isLoading && { opacity: 0.7 }]} 

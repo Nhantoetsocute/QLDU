@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
 const {createVault}=require('../src/security/cryptoVault');
 const {createDataFields}=require('../src/security/dataFields');
-const {createLoginService,LOCK_STEP_SECONDS}=require('../src/services/loginService');
+const {createLoginService,LOCK_STEP_SECONDS,LOCK_MAX_SECONDS,FAILURE_WINDOW_MS}=require('../src/services/loginService');
 const {createPasswordChangeService}=require('../src/services/passwordChangeService');
 const {createOtpService}=require('../src/services/otpService');
 const {assertPasswordAllowed,isCommonPassword}=require('../src/security/passwordPolicy');
@@ -93,25 +93,51 @@ test('fourth consecutive failure locks for 30 seconds; even the correct password
     assert.equal(f.user.LoginLockDurationSeconds,0);
 });
 
-test('each wrong retry after an expired lock increases the duration by 30 seconds',async()=>{
+test('lock duration follows Fibonacci steps of 30 seconds up to one hour, and success clears it',async()=>{
     const f=loginFixture();
+    for(let i=0;i<3;i++) await f.service.authenticate('login@example.invalid','wrong');
+    const durations=[];
+    for(let i=0;i<13;i++) {
+        await f.service.authenticate('login@example.invalid','wrong');
+        const seconds=f.user.LoginLockDurationSeconds;
+        assert.equal(f.user.LockedUntil.getTime(),f.time()+seconds*1000);
+        durations.push(seconds);
+        f.advance(seconds*1000+1);
+    }
+    assert.deepEqual(durations,[30,30,60,90,150,240,390,630,1020,1650,2670,LOCK_MAX_SECONDS,LOCK_MAX_SECONDS]);
+    assert.equal((await f.service.authenticate('login@example.invalid','correct')).ok,true);
+    assert.equal(f.user.FailedLoginAttempts,0);
     for(let i=0;i<4;i++) await f.service.authenticate('login@example.invalid','wrong');
-    f.advance(LOCK_STEP_SECONDS*1000+1);
-    await f.service.authenticate('login@example.invalid','wrong');
-    assert.equal(f.user.LoginLockDurationSeconds,60);
-    assert.equal(f.user.LockedUntil.getTime(),f.time()+60_000);
-    f.advance(60_001);
-    await f.service.authenticate('login@example.invalid','wrong');
-    assert.equal(f.user.LoginLockDurationSeconds,90);
+    assert.equal(f.user.LoginLockDurationSeconds,30);
 });
 
-test('failure counter resets after 30 seconds without a new failure',async()=>{
+test('slow guessing spaced 31 seconds apart still locks on the fourth failure',async()=>{
+    const f=loginFixture();
+    let result;
+    for(let i=0;i<4;i++) {result=await f.service.authenticate('login@example.invalid','wrong');if(i<3) f.advance(31_000);}
+    assert.equal(result.locked,true);
+    assert.equal(f.user.LockedUntil.getTime(),f.time()+30_000);
+});
+
+test('failure counter resets after 15 minutes without a new failure, but not once an account was locked',async()=>{
     const f=loginFixture();
     await f.service.authenticate('login@example.invalid','wrong');
     await f.service.authenticate('login@example.invalid','wrong');
-    f.advance(30_001);
+    f.advance(FAILURE_WINDOW_MS);
     await f.service.authenticate('login@example.invalid','wrong');
     assert.equal(f.user.FailedLoginAttempts,1);
+    for(let i=0;i<3;i++) await f.service.authenticate('login@example.invalid','wrong');
+    f.advance(24*60*60*1000);
+    await f.service.authenticate('login@example.invalid','wrong');
+    assert.equal(f.user.FailedLoginAttempts,5);
+    assert.ok(f.user.LockedUntil.getTime()>f.time());
+});
+
+test('the stored failure count stays within the SMALLINT column',async()=>{
+    const f=loginFixture({FailedLoginAttempts:65535,LockedUntil:new Date(0)});
+    await f.service.authenticate('login@example.invalid','wrong');
+    assert.ok(f.user.FailedLoginAttempts<=65535);
+    assert.equal(f.user.LoginLockDurationSeconds,LOCK_MAX_SECONDS);
 });
 
 test('concurrent failed requests serialize on the account row and do not lose increments',async()=>{

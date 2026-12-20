@@ -57,11 +57,14 @@ function checkout(body, payment = false) {
     }
     return result;
 }
+// Presence and correctness are checked by middleware/captcha.js so it can answer with a CAPTCHA_* code.
+const CAPTCHA_FIELDS = ['captchaId','captcha'];
+function captchaFields(b) { return Object.fromEntries(CAPTCHA_FIELDS.filter(k => b[k] !== undefined).map(k => [k, text(b[k],64,0)])); }
 const schemas = {
-    register(b) { fields(b,['userName','email','password','phone']); return { userName:text(b.userName,120),email:email(b.email),password:password(b.password,true),phone:b.phone == null || b.phone === '' ? null : phone(b.phone) }; },
-    login(b) { fields(b,['email','password']); return {email:email(b.email),password:password(b.password)}; },
+    register(b) { fields(b,['userName','email','password','phone',...CAPTCHA_FIELDS]); return { userName:text(b.userName,120),email:email(b.email),password:password(b.password,true),phone:b.phone == null || b.phone === '' ? null : phone(b.phone),...captchaFields(b) }; },
+    login(b) { fields(b,['email','password',...CAPTCHA_FIELDS]); return {email:email(b.email),password:password(b.password),...captchaFields(b)}; },
     changePassword(b) { fields(b,['currentPassword','newPassword']); return {currentPassword:password(b.currentPassword),newPassword:password(b.newPassword,true)}; },
-    forgot(b) { fields(b,['email']); return {email:email(b.email)}; },
+    forgot(b) { fields(b,['email',...CAPTCHA_FIELDS]); return {email:email(b.email),...captchaFields(b)}; },
     otp(b) { fields(b,['email','otp']); if (typeof b.otp !== 'string' || !/^\d{6}$/.test(b.otp)) fail(); return {email:email(b.email),otp:b.otp}; },
     reset(b) { fields(b,['email','otp','newPassword']); if (typeof b.otp !== 'string' || !/^\d{6}$/.test(b.otp)) fail(); return {email:email(b.email),otp:b.otp,newPassword:password(b.newPassword,true)}; },
     profile(b) { fields(b,['name','phone','address']); if (!Object.keys(b).length) fail(); const out={}; if ('name' in b) out.name=text(b.name,120); if ('phone' in b) out.phone=b.phone === '' ? '' : phone(b.phone); if ('address' in b) out.address=text(b.address,255,0); return out; },

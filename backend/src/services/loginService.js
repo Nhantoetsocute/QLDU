@@ -5,8 +5,20 @@ const cryptoVault = require('../security/cryptoVault');
 const { passwordHashRounds } = require('../config/auth');
 
 const FAILURE_LIMIT = 4;
-const FAILURE_WINDOW_MS = 30 * 1000;
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const LOCK_STEP_SECONDS = 30;
+const LOCK_MAX_SECONDS = 3600;
+const ATTEMPTS_MAX = 1000; // far past the lock cap; keeps the SMALLINT column from overflowing
+
+// Fibonacci backoff from the 4th failure: 30, 30, 60, 90, 150 ... seconds. Mirrored in src/services/lockDelay.js.
+function lockSeconds(attempts) {
+    let previous = 0;
+    let current = 1;
+    for (let n = attempts - 3; n > 1 && current * LOCK_STEP_SECONDS < LOCK_MAX_SECONDS; n--) {
+        [previous, current] = [current, previous + current];
+    }
+    return Math.min(LOCK_MAX_SECONDS, current * LOCK_STEP_SECONDS);
+}
 
 function asDate(value) {
     if (value instanceof Date) return value;
@@ -57,22 +69,18 @@ function createLoginService({
                 const lastFailedAt = asDate(user.LastFailedLoginAt)?.getTime();
                 const expiredWindow = lastFailedAt !== undefined && lastFailedAt !== null
                     && currentTime - lastFailedAt >= FAILURE_WINDOW_MS;
-                const attempts = expiredWindow ? 1 : Number(user.FailedLoginAttempts || 0) + 1;
                 const hasExpiredLock = lockedUntil !== undefined && lockedUntil !== null && lockedUntil <= currentTime;
-                let lockDuration = Number(user.LoginLockDurationSeconds || 0);
+                // Once locked, only a successful login or password reset/change clears the count.
+                const attempts = !hasExpiredLock && expiredWindow ? 1 : Math.min(ATTEMPTS_MAX, Number(user.FailedLoginAttempts || 0) + 1);
                 const shouldLock = hasExpiredLock || attempts >= FAILURE_LIMIT;
-                if (shouldLock) {
-                    lockDuration = hasExpiredLock
-                        ? Math.max(LOCK_STEP_SECONDS, lockDuration + LOCK_STEP_SECONDS)
-                        : Math.max(LOCK_STEP_SECONDS, lockDuration);
-                }
+                const lockDuration = shouldLock ? lockSeconds(attempts) : 0;
                 await connection.execute(
                     `UPDATE Users SET FailedLoginAttempts = ?, FirstFailedLoginAt = IF(?, NOW(3), FirstFailedLoginAt),
                         LastFailedLoginAt = NOW(3),
                         LockedUntil = IF(?, TIMESTAMPADD(SECOND, ?, NOW(3)), NULL),
                         LoginLockDurationSeconds = ? WHERE UserId = ? AND IsActive = 1`,
-                    [attempts, expiredWindow || !user.FirstFailedLoginAt ? 1 : 0, shouldLock ? 1 : 0,
-                        shouldLock ? lockDuration : 0, shouldLock ? lockDuration : user.LoginLockDurationSeconds, user.UserId],
+                    [attempts, attempts === 1 || !user.FirstFailedLoginAt ? 1 : 0, shouldLock ? 1 : 0,
+                        lockDuration, shouldLock ? lockDuration : user.LoginLockDurationSeconds, user.UserId],
                 );
                 return { ok: false, warningLevel: attempts, locked: shouldLock };
             }
@@ -93,4 +101,4 @@ function createLoginService({
     return { authenticate };
 }
 
-module.exports = { createLoginService, FAILURE_LIMIT, FAILURE_WINDOW_MS, LOCK_STEP_SECONDS };
+module.exports = { createLoginService, lockSeconds, FAILURE_LIMIT, FAILURE_WINDOW_MS, LOCK_STEP_SECONDS, LOCK_MAX_SECONDS };

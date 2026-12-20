@@ -90,7 +90,9 @@ exports.login = async (req, res) => {
         if (!result.ok) return res.status(401).json({
             error:'Thông tin đăng nhập không hợp lệ hoặc có thể đang bị giới hạn. Hãy thử lại sau hoặc khôi phục mật khẩu.',
             code:'INVALID_CREDENTIALS',
+            ...(req.loginAttempt?.captchaNeeded() && {captchaRequired:true}),
         });
+        req.loginAttempt?.succeeded();
         const user=result.user;
         const token = signToken({userId:user.UserId},user.PasswordHash);
 

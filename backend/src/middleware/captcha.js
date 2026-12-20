@@ -1,0 +1,115 @@
+const { randomInt, randomUUID } = require('node:crypto');
+const sharp = require('sharp');
+const { ipKey } = require('./ipKey');
+
+const TTL_MS = 5 * 60 * 1000;
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const MESSAGES = {
+    CAPTCHA_REQUIRED: 'Vui lòng nhập mã xác nhận.',
+    CAPTCHA_INVALID: 'Mã xác nhận không đúng hoặc đã hết hạn.',
+};
+// Digit outlines on a 20x32 grid, drawn as paths so rendering needs no system font.
+const DIGITS = [
+    'M10 2C1 2 1 30 10 30C19 30 19 2 10 2Z',
+    'M4 9L11 2V30',
+    'M3 9C3 0 17 0 17 9C17 15 8 22 3 30H18',
+    'M3 5C10-1 20 4 15 12C13 15 9 16 8 16C13 16 18 18 17 24C16 32 6 32 3 27',
+    'M14 30V2L2 22H19',
+    'M17 2H5L4 15C10 11 18 14 17 22C16 31 6 32 3 27',
+    'M15 3C7 5 3 13 3 21C3 34 17 33 17 22C17 13 6 13 3 21',
+    'M3 2H17L8 30',
+    'M10 2C2 2 2 16 10 16C18 16 18 2 10 2M10 16C1 16 1 30 10 30C19 30 19 16 10 16',
+    'M17 11C14 19 3 19 3 10C3-1 17-1 17 11C17 20 13 28 5 30',
+];
+
+function renderCaptcha(code) {
+    const digits = [...code].map((digit, i) => `<path d="${DIGITS[digit]}" stroke="#222" stroke-width="3" transform="translate(${14 + i * 28 + randomInt(-3, 4)} ${12 + randomInt(-6, 7)}) rotate(${randomInt(-18, 19)} 10 16)"/>`);
+    const noise = Array.from({ length: 6 }, () => `<path d="M${randomInt(0, 30)} ${randomInt(0, 56)}Q${randomInt(40, 120)} ${randomInt(-20, 76)} ${randomInt(130, 160)} ${randomInt(0, 56)}" stroke="#777" stroke-width="1.2"/>`);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="112" viewBox="0 0 160 56" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="160" height="56" fill="#f4ecd8"/>${digits.join('')}${noise.join('')}</svg>`;
+    return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
+// In-memory, single server. Multiple replicas would need a shared store.
+function createCaptchaStore({
+    ttlMs = TTL_MS, maxEntries = 10000, now = Date.now,
+    generateCode = () => String(randomInt(0, 100000)).padStart(5, '0'),
+} = {}) {
+    const entries = new Map();
+    return {
+        async issue() {
+            const time = now();
+            for (const [key, value] of entries) if (value.until <= time) entries.delete(key);
+            // Full: drop the oldest, so a flood cannot stop everyone else from getting a captcha.
+            if (entries.size >= maxEntries) entries.delete(entries.keys().next().value);
+            const captchaId = randomUUID();
+            const code = generateCode();
+            entries.set(captchaId, { code, until: time + ttlMs });
+            return { captchaId, image: `data:image/png;base64,${(await renderCaptcha(code)).toString('base64')}` };
+        },
+        verify(captchaId, answer) {
+            const entry = entries.get(captchaId);
+            entries.delete(captchaId);
+            return Boolean(entry) && entry.until > now() && entry.code === answer;
+        },
+    };
+}
+
+// Failed logins per email and per IP, counted the same whether or not the account exists.
+function createLoginFailureTracker({ threshold = 2, windowMs = FAILURE_WINDOW_MS, maxEntries = 10000, now = Date.now } = {}) {
+    const entries = new Map();
+    const keys = (email, ip) => [`email:${email}`, `ip:${ipKey(ip)}`];
+    const prune = () => {
+        const time = now();
+        for (const [key, value] of entries) if (value.until <= time) entries.delete(key);
+    };
+    return {
+        // A full tracker cannot record a new key, so it demands a captcha (fail closed).
+        required(email, ip) {
+            prune();
+            return keys(email, ip).some(key => entries.has(key) ? entries.get(key).count >= threshold : entries.size >= maxEntries);
+        },
+        record(email, ip) {
+            prune();
+            for (const key of keys(email, ip)) {
+                if (!entries.has(key) && entries.size >= maxEntries) continue;
+                // The window runs from the first failure; later (refunded) attempts must not extend it.
+                const entry = entries.get(key);
+                entries.set(key, { count: (entry?.count || 0) + 1, until: entry?.until ?? now() + windowMs });
+            }
+        },
+        // Clears the email; the IP only gets back the attempt that just succeeded.
+        succeed(email, ip) {
+            const [emailKey, ipKey] = keys(email, ip);
+            entries.delete(emailKey);
+            const entry = entries.get(ipKey);
+            if (entry && --entry.count <= 0) entries.delete(ipKey);
+        },
+    };
+}
+
+function passesCaptcha(store, req, res) {
+    const { captchaId, captcha } = req.body;
+    let code;
+    if (!captchaId || !captcha) code = 'CAPTCHA_REQUIRED';
+    else if (!store.verify(captchaId, captcha)) code = 'CAPTCHA_INVALID';
+    if (code) res.status(400).json({ error: MESSAGES[code], code });
+    return !code;
+}
+
+const requireCaptcha = (store) => (req, res, next) => {
+    if (passesCaptcha(store, req, res)) next();
+};
+
+const loginCaptcha = (store, tracker) => (req, res, next) => {
+    const { email } = req.body; // lowercased by the login schema
+    if (tracker.required(email, req.ip) && !passesCaptcha(store, req, res)) return;
+    // Counted before the password check so a parallel burst cannot skip the captcha; success refunds it.
+    tracker.record(email, req.ip);
+    req.loginAttempt = {
+        captchaNeeded: () => tracker.required(email, req.ip),
+        succeeded: () => tracker.succeed(email, req.ip),
+    };
+    next();
+};
+
+module.exports = { createCaptchaStore, createLoginFailureTracker, requireCaptcha, loginCaptcha };

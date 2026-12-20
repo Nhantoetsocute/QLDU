@@ -97,10 +97,42 @@ Với dữ liệu hiện có, trước tiên tạo và giữ keyring riêng bề
 
 ## Khóa đăng nhập và mật khẩu
 
-Login dùng transaction InnoDB cùng `SELECT ... FOR UPDATE`, đếm thất bại trên server theo tài khoản và khóa tạm 30 giây ở lần sai thứ tư. Sai tiếp sau khi khóa hết hạn kéo dài khóa thêm 30 giây mỗi chu kỳ; đăng nhập thành công xóa bộ đếm và thời lượng khóa. Chuỗi sai được làm mới sau 30 giây không có lần sai mới. `IsActive=0` là vô hiệu hóa quản trị riêng biệt và không tự mở lại. API trả thông báo chung cho email không tồn tại, mật khẩu sai, tài khoản đang khóa hoặc vô hiệu hóa; countdown trên app chỉ là gợi ý cục bộ và không thay thế quyết định của server.
+Login dùng transaction InnoDB cùng `SELECT ... FOR UPDATE`, đếm thất bại trên server theo tài khoản và khóa tạm từ lần sai thứ tư. Thời gian khóa tăng theo dãy Fibonacci nhân 30 giây (30, 30, 60, 90, 150, 240...), tối đa 1 giờ. Bộ đếm được làm mới sau 15 phút không có lần sai mới nếu tài khoản chưa từng bị khóa; sau khi đã khóa, chỉ đăng nhập thành công hoặc đặt lại/đổi mật khẩu mới xóa bộ đếm. `IsActive=0` là vô hiệu hóa quản trị riêng biệt và không tự mở lại. API trả thông báo chung cho email không tồn tại, mật khẩu sai, tài khoản đang khóa hoặc vô hiệu hóa; countdown trên app chỉ là gợi ý cục bộ và không thay thế quyết định của server.
 
 Trước khi khởi động backend trên schema cũ, chạy `cd backend && npm run migrate:login-security`; migration bổ sung các cột đếm sai/khóa theo cách chạy lại an toàn. Cả schema mới và migration đều có các cột này; backend từ chối khởi động nếu migration chưa được áp dụng.
 
 Mật khẩu mới cần ít nhất 12 ký tự và tối đa 72 byte cho bcrypt, bị từ chối nếu khớp trọn vẹn blocklist nội bộ hoặc có trong Pwned Passwords của Have I Been Pwned. Backend dùng k-anonymity range API: chỉ gửi 5 ký tự đầu của SHA-1, không gửi mật khẩu hay toàn bộ hash; kết quả prefix được cache có giới hạn. Nếu dịch vụ kiểm tra không khả dụng, đăng ký/đổi/đặt lại mật khẩu mới bị tạm từ chối thay vì bỏ qua kiểm tra. Tham khảo [Pwned Passwords API](https://haveibeenpwned.com/API/v3#PwnedPasswords).
 
 Đổi mật khẩu đã xác thực qua `POST /api/auth/change-password` (body `currentPassword`, `newPassword`) và đặt lại qua OTP đều áp dụng cùng kiểm tra. Sau khi đổi mật khẩu, fingerprint bcrypt làm token cũ mất hiệu lực; app yêu cầu đăng nhập lại. Khôi phục OTP đặt lại cả bộ đếm/khóa tạm, nhưng không mở tài khoản quản trị đã vô hiệu hóa.
+
+## CAPTCHA
+
+`GET /api/auth/captcha` (tối đa 30 lần/phút/IP) trả `captchaId` và ảnh PNG 5 chữ số; mã hết hạn sau 5 phút và chỉ dùng một lần. Đăng ký và quên mật khẩu luôn cần `captchaId` + `captcha`; đăng nhập chỉ cần sau 2 lần sai trong 15 phút theo email hoặc IP, tính giống nhau cho email có và không tồn tại. Yêu cầu bị từ chối vì captcha trả 400 và không tính vào khóa tài khoản. Mã và bộ đếm lưu trong bộ nhớ của một server. CAPTCHA tự tạo này chỉ cản script đơn giản, không chống được OCR chuyên dụng, và chưa có phương án âm thanh cho người khiếm thị.
+
+## Chạy backend công khai và kiểm tra
+
+Cần cài `cloudflared`. Tắt backend đang chạy, rồi ở thư mục gốc:
+
+```bash
+node scripts/run-node.js scripts/public-backend.js
+```
+
+Script mở Cloudflare quick tunnel (URL ngẫu nhiên, đổi mỗi lần chạy, không có cam kết uptime), chạy backend ở chế độ production và in dòng `EXPO_PUBLIC_API_BASE_URL=...` cho app. Script dùng file cấu hình tạm, không đụng tới `~/.cloudflared/config.yml`. Đặt `CLOUDFLARED_PATH` nếu `cloudflared` không nằm trong PATH; chỉ dừng bằng Ctrl+C hoặc đóng cửa sổ (kết thúc tiến trình kiểu ép buộc có thể để `cloudflared` chạy tiếp và công khai bất cứ thứ gì đang dùng cổng đó). Từ cửa sổ khác, kiểm tra từ bên ngoài (chỉ chạy với server của chính bạn; bước cuối cố ý làm cạn giới hạn tần suất):
+
+```bash
+node scripts/check-public-security.js https://<tên>.trycloudflare.com
+```
+
+Nếu vừa chạy kiểm tra, đợi khoảng 15 phút trước khi chạy lại để tránh bị giới hạn xác thực.
+
+## Sao lưu và khôi phục database
+
+Đặt `BACKUP_DIR` (bỏ trống = tắt) và `MYSQLDUMP_PATH` trong `backend/.env` (thư mục phải nằm ngoài repo); dùng `mysqldump` cùng loại với server (XAMPP là MariaDB). Khi server chạy, nó tạo bản mới nếu bản gần nhất đã quá 24 giờ, giữ 7 bản mới nhất dạng `qldu-db-<thời gian UTC>.enc` (nén gzip, mã hóa AES-256-GCM, tối đa 16 MB sau khi nén). Ảnh đại diện không nằm trong bản sao lưu này. Trong thư mục `backend`:
+
+```bash
+npm run backup
+node scripts/backup-db.js --decrypt <file.enc> <out.sql>
+mysql -u <user> -p <database_trống> -e "source out.sql"
+```
+
+Lệnh giải mã không ghi đè file có sẵn; xóa file SQL sau khi khôi phục vì nó không được mã hóa. **Khóa mã hóa** (trong `backend/.env` hoặc keyring) phải được cất ở nơi khác thư mục sao lưu: mất khóa thì không khôi phục được, còn để chung thì ai lấy được bản sao lưu cũng đọc được.

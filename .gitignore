@@ -47,3 +47,7 @@ backend/public/avatars/
 
 # Encryption keys and encrypted migration backups (never publish)
 backend/.private/
+
+# Database backups and decrypted dumps
+*.enc
+backend/*.sql

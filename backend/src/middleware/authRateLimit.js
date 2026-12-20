@@ -1,10 +1,11 @@
 // IP and account protection for a single server. Use a shared gateway limit for multiple replicas.
+const { ipKey } = require('./ipKey');
 module.exports = function createAuthRateLimit({ limit = 20, windowMs = 15 * 60 * 1000, now = Date.now } = {}) {
     const entries = new Map();
     return (req, res, next) => {
         const time = now();
         for (const [key, value] of entries) if (value.until <= time) entries.delete(key);
-        const keys = [`ip:${req.ip}`];
+        const keys = [`ip:${ipKey(req.ip)}`];
         if (typeof req.body?.email === 'string' && req.body.email.length <= 190) keys.push(`account:${req.body.email.trim().toLowerCase()}`);
         for (const key of keys) {
         let entry = entries.get(key);
