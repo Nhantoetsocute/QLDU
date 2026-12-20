@@ -1,10 +1,12 @@
 // Memory-bounded in-process rate limiter for a single Node server.
 // For multiple replicas behind a load balancer, enforce shared limits in nginx/Redis/WAF.
+const { ipKey } = require('./ipKey');
+
 function createApiRateLimit({
     limit = 120,
     windowMs = 60 * 1000,
     maxEntries = 10000,
-    keyFn = (req) => `ip:${req.ip || 'unknown'}`,
+    keyFn = (req) => `ip:${ipKey(req.ip)}`,
     message = 'Quá nhiều yêu cầu. Vui lòng thử lại sau.',
     now = Date.now,
 } = {}) {

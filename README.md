@@ -113,6 +113,7 @@ QLDU/
 | ------ | ------------------------------- | ---- | ------------------------- |
 | POST   | `/api/auth/register`            | ❌   | Đăng ký                  |
 | POST   | `/api/auth/login`               | ❌   | Đăng nhập                |
+| GET    | `/api/auth/captcha`             | ❌   | Lấy ảnh mã xác nhận      |
 | GET    | `/api/user/profile`             | ✅   | Lấy thông tin user       |
 | PUT    | `/api/user/profile`             | ✅   | Cập nhật profile         |
 | GET    | `/api/food`                     | ❌   | Danh sách sản phẩm       |
@@ -147,6 +148,12 @@ Xem file `backend/.env.example` để biết tất cả biến cần thiết.
 | `SEPAY_ACCOUNT_NAME` | Tên chủ tài khoản, không dấu (tùy chọn) |
 | `SEPAY_API_TOKEN`   | API Token SePay — backend tự lấy giao dịch, không cần webhook/public server |
 | `SEPAY_PAYMENT_PREFIX` | Từ khóa mã thanh toán (2–5 chữ cái, mặc định `QLDU`) |
+
+---
+
+## Backend công khai và sao lưu
+
+Xem [docs/SECURITY.md](docs/SECURITY.md#chạy-backend-công-khai-và-kiểm-tra): mở backend qua Cloudflare tunnel (`node scripts/run-node.js scripts/public-backend.js`), kiểm tra từ bên ngoài (`node scripts/check-public-security.js <url>`), sao lưu/khôi phục database (`npm run backup`). Giữ khóa mã hóa ở nơi khác thư mục sao lưu.
 
 ---
 

@@ -107,6 +107,7 @@ require('./src/security/storageReadiness').assertStorageReady(pool).then(() => {
         console.log(` Health check: http://localhost:${PORT}/api/health`);
         // Pull new SePay transfers, then release stock of orders left unpaid; errors are logged, never crash the server.
         setInterval(() => require('./src/controllers/sepayController').tick().catch(e => console.error('SEPAY_SYNC:', e.code || e.message)), 15_000).unref();
+        if (process.env.BACKUP_DIR) require('./src/services/backupService').startBackupSchedule();
     });
     // Tighten HTTP timeouts to mitigate Slowloris / slow-client DoS while keeping headroom for Gemini (12s) and SePay (8s).
     server.requestTimeout = 30_000;

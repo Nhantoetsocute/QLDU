@@ -19,6 +19,7 @@ import { Ionicons, MaterialCommunityIcons, FontAwesome5 } from '@expo/vector-ico
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '../theme/ThemeContext';
 import { apiUrl } from '../config/api';
+import CaptchaField, { EMPTY_CAPTCHA } from '../components/CaptchaField';
 import { Alert } from 'react-native';
 
 const { width, height } = Dimensions.get('window');
@@ -104,6 +105,8 @@ const ForgotPasswordScreen = ({ navigation }) => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [captcha, setCaptcha] = useState(EMPTY_CAPTCHA);
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -125,12 +128,16 @@ const ForgotPasswordScreen = ({ navigation }) => {
       Alert.alert('Lỗi', 'Vui lòng nhập email');
       return;
     }
+    if (!captcha.captcha) {
+      Alert.alert('Lỗi', 'Vui lòng nhập mã xác nhận');
+      return;
+    }
     setIsLoading(true);
     try {
       const res = await fetch(apiUrl('/api/auth/forgot-password'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email })
+        body: JSON.stringify({ email, ...captcha })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Có lỗi xảy ra');
@@ -139,6 +146,7 @@ const ForgotPasswordScreen = ({ navigation }) => {
     } catch (error) {
       Alert.alert('Lỗi', error.message);
     } finally {
+      setCaptchaKey((key) => key + 1);
       setIsLoading(false);
     }
   };
@@ -235,7 +243,7 @@ const ForgotPasswordScreen = ({ navigation }) => {
                 </TouchableOpacity>
               </View>
 
-              <Animated.View style={[styles.content, { opacity: fadeAnim }]}>
+              <Animated.ScrollView style={{ opacity: fadeAnim }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
               
               {/* BƯỚC 1: NHẬP EMAIL */}
               {step === 1 && (
@@ -258,6 +266,7 @@ const ForgotPasswordScreen = ({ navigation }) => {
                       editable={!isLoading}
                     />
                   </View>
+                  <CaptchaField value={captcha} onChange={setCaptcha} refreshKey={captchaKey} disabled={isLoading} />
 
                   <TouchableOpacity
                     style={[styles.mainButton, isLoading && styles.buttonDisabled]}
@@ -366,7 +375,7 @@ const ForgotPasswordScreen = ({ navigation }) => {
                 </View>
               )}
 
-              </Animated.View>
+              </Animated.ScrollView>
             </KeyboardAvoidingView>
           </SafeAreaView>
         </BackgroundImage>
@@ -396,7 +405,7 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   content: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     paddingHorizontal: 25,
     paddingBottom: 50,

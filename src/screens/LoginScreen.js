@@ -13,11 +13,14 @@ import {
   Animated,
   StatusBar,
   Alert,
+  ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '../theme/ThemeContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import { apiUrl } from '../config/api';
+import CaptchaField, { EMPTY_CAPTCHA } from '../components/CaptchaField';
+import { lockSeconds } from '../services/lockDelay';
 
 const { width, height } = Dimensions.get('window');
 
@@ -84,10 +87,12 @@ const LoginScreen = ({ navigation }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
-  const [lockDuration, setLockDuration] = useState(30);
   const [cooldownUntil, setCooldownUntil] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [loginFeedback, setLoginFeedback] = useState('');
+  const [captchaRequired, setCaptchaRequired] = useState(false);
+  const [captcha, setCaptcha] = useState(EMPTY_CAPTCHA);
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   useEffect(() => {
     if (!cooldownUntil) {
@@ -110,6 +115,10 @@ const LoginScreen = ({ navigation }) => {
       Alert.alert("Lỗi", "Vui lòng nhập Email và Mật khẩu!");
       return;
     }
+    if (captchaRequired && !captcha.captcha) {
+      Alert.alert("Lỗi", "Vui lòng nhập mã xác nhận!");
+      return;
+    }
 
     setIsLoading(true);
     const controller = new AbortController();
@@ -120,16 +129,17 @@ const LoginScreen = ({ navigation }) => {
       const response = await fetch(API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: username, password: password }),
+        body: JSON.stringify({ email: username, password: password, ...(captchaRequired && captcha) }),
         signal: controller.signal
       });
       
       clearTimeout(timeoutId);
       const data = await response.json();
+      if (data.captchaRequired || data.code?.startsWith('CAPTCHA_')) setCaptchaRequired(true);
       
       if (response.ok) {
+        setCaptchaRequired(false);
         setFailedAttempts(0);
-        setLockDuration(30);
         setCooldownUntil(0);
         setLoginFeedback('');
         await loginContext(data.token, data.user);
@@ -137,14 +147,12 @@ const LoginScreen = ({ navigation }) => {
       } else {
         if (response.status === 401) {
           const nextAttempt = failedAttempts + 1;
+          setFailedAttempts(nextAttempt);
           if (nextAttempt >= 4) {
-            const duration = nextAttempt === 4 ? lockDuration : lockDuration + 30;
-            setFailedAttempts(4);
-            setLockDuration(duration);
+            const duration = lockSeconds(nextAttempt);
             setCooldownUntil(Date.now() + duration * 1000);
             setLoginFeedback(`Thông tin đăng nhập không hợp lệ hoặc có thể đang bị tạm khóa. Vui lòng thử lại sau ${duration} giây hoặc khôi phục mật khẩu.`);
           } else {
-            setFailedAttempts(nextAttempt);
             setLoginFeedback(nextAttempt === 3
               ? 'Thông tin đăng nhập không hợp lệ. Lần thử sai tiếp theo có thể tạm khóa đăng nhập. Nếu quên mật khẩu, hãy dùng “Quên mật khẩu?”.'
               : 'Thông tin đăng nhập không hợp lệ. Kiểm tra email và mật khẩu hoặc dùng “Quên mật khẩu?”.');
@@ -166,6 +174,7 @@ const LoginScreen = ({ navigation }) => {
       }
     } finally {
       clearTimeout(timeoutId);
+      if (captchaRequired) setCaptchaKey((key) => key + 1);
       setIsLoading(false);
     }
   };
@@ -180,7 +189,7 @@ const LoginScreen = ({ navigation }) => {
         >
           <View style={[styles.overlay, { backgroundColor: colors.overlay }]} />
           <FallingBlossoms />
-          <View style={styles.contentContainer}>
+          <ScrollView contentContainerStyle={styles.contentContainer} keyboardShouldPersistTaps="handled">
             <View style={styles.headerContainer}>
               <Text style={styles.brandName}>True Juice</Text>
               <Text style={styles.subtitle}>Thưởng thức sự tinh tế</Text>
@@ -197,7 +206,6 @@ const LoginScreen = ({ navigation }) => {
                   onChangeText={(value) => {
                     if (value.trim().toLowerCase() !== username.trim().toLowerCase()) {
                       setFailedAttempts(0);
-                      setLockDuration(30);
                       setCooldownUntil(0);
                     }
                     setUsername(value);
@@ -225,6 +233,7 @@ const LoginScreen = ({ navigation }) => {
                   />
                 </TouchableOpacity>
               </View>
+              {captchaRequired && <CaptchaField value={captcha} onChange={setCaptcha} refreshKey={captchaKey} disabled={isLoading} />}
               <TouchableOpacity style={styles.forgotPassword} onPress={() => navigation?.navigate('ForgotPassword')} disabled={isLoading}>
                 <Text style={styles.forgotPasswordText}>Quên mật khẩu?</Text>
               </TouchableOpacity>
@@ -249,7 +258,7 @@ const LoginScreen = ({ navigation }) => {
                 <Text style={styles.signupLink}>Tạo ngay</Text>
               </TouchableOpacity>
             </View>
-          </View>
+          </ScrollView>
         </BackgroundImage>
       </View>
     </TouchableWithoutFeedback>
@@ -260,7 +269,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   backgroundImage: { flex: 1, resizeMode: 'cover' },
   overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 10, 10, 0.65)' },
-  contentContainer: { flex: 1, justifyContent: 'center', paddingHorizontal: 25 },
+  contentContainer: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 25, paddingVertical: 20 },
   headerContainer: { alignItems: 'center', marginBottom: 40 },
   brandName: { fontSize: 36, fontWeight: '800', color: '#D4AF37', letterSpacing: 3, textShadowColor: 'rgba(212, 175, 55, 0.5)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 10 },
   subtitle: { fontSize: 16, color: '#FFF', fontStyle: 'italic', marginTop: 5, letterSpacing: 1, opacity: 0.8 },
