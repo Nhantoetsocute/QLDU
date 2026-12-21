@@ -1,8 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const fs = require('node:fs/promises');
-const path = require('node:path');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 
@@ -315,52 +313,6 @@ test('chatRateLimit enforces per-user daily ceiling and global daily ceiling and
 
     time += 86_400_000;
     assert.equal(call(1), 200, 'quotas reset after 24h');
-});
-
-test('uploadAvatar removes previous own avatar file after DB update and ignores foreign paths', async (t) => {
-    const avatarsDir = path.join(__dirname, '../public/avatars');
-    await fs.mkdir(avatarsDir, { recursive: true });
-    const oldFile = `avatar_777_old_${Date.now()}.webp`;
-    const newFile = `avatar_777_new_${Date.now()}.webp`;
-    const foreignFile = `avatar_888_other_${Date.now()}.webp`;
-    await fs.writeFile(path.join(avatarsDir, oldFile), 'old');
-    await fs.writeFile(path.join(avatarsDir, newFile), 'new');
-    await fs.writeFile(path.join(avatarsDir, foreignFile), 'foreign');
-    t.after(async () => {
-        for (const f of [oldFile, newFile, foreignFile]) await fs.unlink(path.join(avatarsDir, f)).catch(() => {});
-    });
-
-    const dbPath = require.resolve('../src/config/db');
-    const userCtrlPath = require.resolve('../src/controllers/userController');
-    const prevDb = require.cache[dbPath];
-    const prevCtrl = require.cache[userCtrlPath];
-    let currentStored = `/avatars/${oldFile}`;
-    require.cache[dbPath] = {
-        id: dbPath, filename: dbPath, loaded: true,
-        exports: {
-            execute: async (sql, args) => {
-                if (sql.startsWith('SELECT AvatarUrl')) return [[{ AvatarUrl: currentStored }]];
-                if (sql.startsWith('UPDATE Users SET AvatarUrl')) { currentStored = args[0]; return [{ affectedRows: 1 }]; }
-                return [[], []];
-            },
-        },
-    };
-    delete require.cache[userCtrlPath];
-    t.after(() => {
-        if (prevDb) require.cache[dbPath] = prevDb; else delete require.cache[dbPath];
-        if (prevCtrl) require.cache[userCtrlPath] = prevCtrl; else delete require.cache[userCtrlPath];
-    });
-
-    const userController = require('../src/controllers/userController');
-    const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; } };
-    await userController.uploadAvatar({ user: { userId: 777 }, file: { filename: newFile }, headers: {} }, res);
-    assert.equal(res.statusCode, 200);
-    await assert.rejects(fs.access(path.join(avatarsDir, oldFile)), { code: 'ENOENT' });
-
-    // Even if DB somehow held another user's avatar path, uploadAvatar must NOT delete foreign files.
-    currentStored = `/avatars/${foreignFile}`;
-    await userController.uploadAvatar({ user: { userId: 777 }, file: { filename: newFile }, headers: {} }, res);
-    await fs.access(path.join(avatarsDir, foreignFile));
 });
 
 test('logout increments TokenVersion and immediately revokes previously issued JWTs', async () => {

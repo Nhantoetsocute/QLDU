@@ -91,7 +91,7 @@ exports.updateProfile = async (req, res) => {
     } catch (error) {
         console.error('UpdateProfile error:', error.code || 'REQUEST_FAILED');
         if (error.code === 'ER_DUP_ENTRY') {
-            return res.status(400).json({ error: "Không thể cập nhật thông tin này. Vui lòng kiểm tra lại." });
+            return res.status(400).json({ error: "Số điện thoại đã được sử dụng" });
         }
         res.status(500).json({ error: "Lỗi máy chủ" });
     }
@@ -108,13 +108,6 @@ exports.uploadAvatar = async (req, res) => {
         const avatarPath = `/avatars/${req.file.filename}`;
         const fullUrl = publicAsset(req, avatarPath);
 
-        // Lấy đường dẫn ảnh cũ (nếu có) để dọn sau khi cập nhật thành công
-        const [existing] = await pool.execute(
-            'SELECT AvatarUrl FROM Users WHERE UserId = ? AND IsActive = 1 LIMIT 1',
-            [req.user.userId]
-        );
-        const previousAvatar = existing[0]?.AvatarUrl;
-
         // Cập nhật DB
         const [result] = await pool.execute(
             'UPDATE Users SET AvatarUrl = ? WHERE UserId = ? AND IsActive = 1',
@@ -124,15 +117,6 @@ exports.uploadAvatar = async (req, res) => {
         if (result.affectedRows !== 1) {
             const avatarCleanupPending=await removeUploadedAvatar(req.file.filename);
             return res.status(401).json({error:'Tài khoản không còn hoạt động.',...(avatarCleanupPending?{avatarCleanupPending:true}:{})});
-        }
-
-        // Xóa file ảnh cũ cùng chủ sở hữu (kiểm tra mẫu tên file chặt chẽ để tránh path traversal)
-        const ownAvatarPattern = new RegExp(`^/avatars/avatar_${Number(req.user.userId)}_[a-zA-Z0-9_-]+\\.(png|jpe?g|webp)$`);
-        if (typeof previousAvatar === 'string' && ownAvatarPattern.test(previousAvatar)) {
-            const oldFilename = path.basename(previousAvatar);
-            if (oldFilename !== req.file.filename) {
-                await removeUploadedAvatar(oldFilename);
-            }
         }
         // Trả về full URL
 

@@ -20,6 +20,7 @@ import { useCart } from '../context/CartContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import { apiUrl } from '../config/api';
 import { checkVoucher } from '../services/voucherService';
+import { totalOrderQuantity, requiresPrepayment, prepaymentNotice } from '../services/orderRules';
 
 const formatPrice = (price) => `${price.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')} đ`;
 
@@ -33,11 +34,14 @@ const CheckoutScreen = ({ navigation }) => {
   const { cartItems, clearCart } = useCart();
   const { profile, token } = useUserProfile();
 
+  const totalQuantity = totalOrderQuantity(cartItems);
+  const mustPrepay = requiresPrepayment(totalQuantity);
+
   const [receiverName, setReceiverName] = useState(profile?.name || '');
   const [receiverPhone, setReceiverPhone] = useState(profile?.phone || '');
   const [deliveryAddress, setDeliveryAddress] = useState(profile?.address || '');
   const [note, setNote] = useState('');
-  const [selectedPayment, setSelectedPayment] = useState(1);
+  const [selectedPayment, setSelectedPayment] = useState(() => (requiresPrepayment(totalOrderQuantity(cartItems)) ? 2 : 1));
   const [voucherCode, setVoucherCode] = useState('');
   const [appliedVoucher, setAppliedVoucher] = useState(null); // { id, code, discount } confirmed by the server
   const [isLoading, setIsLoading] = useState(false);
@@ -62,6 +66,9 @@ const CheckoutScreen = ({ navigation }) => {
 
   // A discount computed for another subtotal is no longer what the server will charge.
   useEffect(() => { setAppliedVoucher(null); }, [subtotal]);
+  useEffect(() => {
+    if (mustPrepay && selectedPayment !== 2) setSelectedPayment(2);
+  }, [mustPrepay, selectedPayment]);
 
   const handleApplyVoucher = async () => {
     if (!voucherCode.trim() || voucherLoading || isLoading) return;
@@ -89,10 +96,10 @@ const CheckoutScreen = ({ navigation }) => {
       return;
     }
 
-    const paymentMethod = paymentMethods.find(p => p.id === selectedPayment);
+    const effectivePayment = mustPrepay ? 2 : selectedPayment;
 
     // For SePay, navigate to SePay screen — backend se tao don hang
-    if (selectedPayment === 2) {
+    if (effectivePayment === 2) {
       navigation.navigate('SePayScreen', {
         amount: total,
         orderInfo: `Thanh toan don hang`,
@@ -277,12 +284,21 @@ const CheckoutScreen = ({ navigation }) => {
           {/* PAYMENT METHOD */}
           <Text style={[styles.sectionLabel, { color: ui.subText }]}>PHƯƠNG THỨC THANH TOÁN</Text>
           <View style={[styles.card, { backgroundColor: ui.card, borderColor: ui.cardBorder }]}>
-            {paymentMethods.map((method, index) => (
+            {mustPrepay && (
+              <Text style={[styles.prepayNotice, { color: ui.accent }]}>
+                {prepaymentNotice(totalQuantity)}
+              </Text>
+            )}
+            {paymentMethods.map((method, index) => {
+              const codDisabled = method.id === 1 && mustPrepay;
+              return (
               <View key={method.id}>
                 <TouchableOpacity
-                  style={styles.paymentRow}
-                  onPress={() => setSelectedPayment(method.id)}
+                  style={[styles.paymentRow, codDisabled && { opacity: 0.45 }]}
+                  onPress={() => { if (!codDisabled) setSelectedPayment(method.id); }}
+                  disabled={codDisabled}
                   activeOpacity={0.7}
+                  accessibilityState={{ disabled: codDisabled, selected: selectedPayment === method.id }}
                 >
                   <View style={[styles.paymentIconBox, { backgroundColor: selectedPayment === method.id ? 'rgba(212,175,55,0.12)' : 'rgba(128,128,128,0.08)' }]}>
                     <Ionicons name={method.icon} size={22} color={selectedPayment === method.id ? ui.accent : ui.subText} />
@@ -291,7 +307,9 @@ const CheckoutScreen = ({ navigation }) => {
                     <Text style={[styles.paymentName, { color: selectedPayment === method.id ? ui.accent : ui.text }]}>
                       {method.name}
                     </Text>
-                    <Text style={[styles.paymentDesc, { color: ui.subText }]}>{method.desc}</Text>
+                    <Text style={[styles.paymentDesc, { color: ui.subText }]}>
+                      {codDisabled ? 'Không áp dụng cho đơn trên 30 món' : method.desc}
+                    </Text>
                   </View>
                   <View style={[styles.radioOuter, { borderColor: selectedPayment === method.id ? ui.accent : 'rgba(128,128,128,0.3)' }]}>
                     {selectedPayment === method.id && (
@@ -303,7 +321,8 @@ const CheckoutScreen = ({ navigation }) => {
                   <View style={[styles.divider, { backgroundColor: ui.divider }]} />
                 )}
               </View>
-            ))}
+              );
+            })}
           </View>
 
           {/* VOUCHER */}
@@ -446,6 +465,12 @@ const styles = StyleSheet.create({
   },
 
   // Payment
+  prepayNotice: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 8,
+    lineHeight: 18,
+  },
   paymentRow: {
     flexDirection: 'row',
     alignItems: 'center',

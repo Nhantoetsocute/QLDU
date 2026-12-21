@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '../theme/ThemeContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import { apiUrl } from '../config/api';
+import { cancelOrderConfirmMessage } from '../services/orderRules';
 
 const STATUS_ITEMS = [
   { id: 'preparing', label: 'Đang chuẩn bị' },
@@ -56,7 +57,7 @@ const OrderTrackingScreen = ({ navigation, route }) => {
     if (isCancelling) return;
     Alert.alert(
       'Xác nhận hủy đơn',
-      `Bạn có chắc muốn hủy đơn ${orderId}?`,
+      cancelOrderConfirmMessage(orderId, orderPayment),
       [
         { text: 'Không', style: 'cancel' },
         {
@@ -76,6 +77,7 @@ const OrderTrackingScreen = ({ navigation, route }) => {
                   'Content-Type': 'application/json',
                   'Authorization': `Bearer ${token}`,
                 },
+                body: '{}',
               });
               const data = await res.json();
               if (!res.ok) {
