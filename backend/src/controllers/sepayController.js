@@ -70,5 +70,5 @@ exports.syncTransactions = ({ force = false } = {}) => {
 // Background job: sync first, then expire. Never expire without a successful sync, or a just-paid order could be cancelled.
 exports.tick = async () => {
     if (await exports.syncTransactions({ force: true }) === null) return 0;
-    return security.transaction(pool, c => security.expireStalePayments(c, sepay.PAYMENT_EXPIRE_MINUTES));
+    return security.expireStalePayments(pool, sepay.PAYMENT_EXPIRE_MINUTES);
 };

@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { voucherDiscount } = require('../services/orderSecurityService');
 
 // Lấy danh sách voucher còn hiệu lực
 exports.getVouchers = async (req, res) => {
@@ -8,7 +9,7 @@ exports.getVouchers = async (req, res) => {
                    DiscountPercentage as percentage, MinOrderAmount as minOrder,
                    DATE_FORMAT(ExpiryDate, '%d/%m/%Y') as expiryDate
             FROM Vouchers
-            WHERE IsActive = 1 AND ExpiryDate > NOW()
+            WHERE IsActive = 1 AND ExpiryDate > NOW() AND (UsageLimit IS NULL OR UsageCount < UsageLimit)
             ORDER BY ExpiryDate ASC
         `);
         res.json(rows);
@@ -28,17 +29,17 @@ exports.validateVoucher = async (req, res) => {
     try {
         const [vouchers] = await pool.execute(`
             SELECT VoucherId as id, Code as code, DiscountAmount as discount,
-                   DiscountPercentage as percentage, MinOrderAmount as minOrder
+                   DiscountPercentage as percentage, MinOrderAmount as minOrder, MaxDiscountAmount as maxDiscount
             FROM Vouchers
-            WHERE Code = ? AND IsActive = 1 AND ExpiryDate > NOW()
+            WHERE Code = ? AND IsActive = 1 AND ExpiryDate > NOW() AND (UsageLimit IS NULL OR UsageCount < UsageLimit)
             LIMIT 1
         `, [code.trim().toUpperCase()]);
 
         if (vouchers.length === 0) {
-            return res.status(404).json({ error: "Mã voucher không hợp lệ hoặc đã hết hạn" });
+            return res.status(404).json({ error: "Mã voucher không hợp lệ, đã hết hạn hoặc đã hết lượt sử dụng" });
         }
 
-        const voucher = vouchers[0];
+        const { maxDiscount, ...voucher } = vouchers[0];
         if (orderAmount < Number(voucher.minOrder)) {
             return res.status(400).json({
                 error: `Đơn hàng tối thiểu ${Number(voucher.minOrder).toLocaleString('vi-VN')}đ để dùng mã này`,
@@ -46,11 +47,7 @@ exports.validateVoucher = async (req, res) => {
             });
         }
 
-        const rawDiscount = voucher.discount > 0
-            ? voucher.discount
-            : Math.round((orderAmount || 0) * voucher.percentage / 100);
-
-        const discountAmount = Math.max(0, Math.min(orderAmount, Number(rawDiscount)));
+        const discountAmount = voucherDiscount(orderAmount, voucher.discount, voucher.percentage, maxDiscount);
         if (!Number.isFinite(discountAmount)) return res.status(503).json({error:"Voucher không hợp lệ"});
         res.json({
             valid: true,

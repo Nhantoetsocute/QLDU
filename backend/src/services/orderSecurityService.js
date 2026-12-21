@@ -4,6 +4,31 @@ const { quantity, id, fail } = require('../security/validation');
 const reject = (message, status = 400) => { const e=new Error(message); e.status=status; throw e; };
 // Delivery fee policy; the app shows the same numbers (CheckoutScreen, ProductDetailScreen).
 const SHIPPING_FEE=15000, FREE_SHIPPING_FROM=200000;
+// Unpaid orders hold stock: cap how many one account can keep, and require prepayment for large ones.
+const LARGE_ORDER_UNITS=30, MAX_UNPAID_ORDERS=3, MAX_LARGE_UNPAID_PER_DAY=2;
+const NOT_PAID="NOT EXISTS (SELECT 1 FROM PaymentTransactions pt WHERE pt.OrderId = o.OrderId AND pt.State = 'paid')";
+
+// Fixed amount wins over percentage; the cap applies to percentage discounts only.
+// NaN means the voucher row is misconfigured: validation and checkout both refuse it.
+function voucherDiscount(amount,fixed,percent,cap) {
+    const f=Number(fixed), p=Number(percent), c=cap==null ? Infinity : Number(cap);
+    if (!Number.isFinite(f) || f<0 || !(p>=0 && p<=100) || !(c>0)) return NaN;
+    return Math.min(amount, f>0 ? f : Math.min(Math.round(amount*p/100),Math.floor(c)));
+}
+// Caller holds the Users row lock, so one user's concurrent checkouts cannot both pass these counts.
+async function checkOrderLimits(connection,userId,paymentMethodId,lines) {
+    const large=lines.reduce((sum,l)=>sum+l.quantity,0)>LARGE_ORDER_UNITS;
+    if (large && paymentMethodId===1) reject(`Đơn trên ${LARGE_ORDER_UNITS} món cần thanh toán trước qua SePay.`,409);
+    // Reservations have no OrderDetails and hold no stock, so they are not counted.
+    const [waiting]=await connection.execute(`SELECT COUNT(*) AS n FROM Orders o WHERE o.UserId = ? AND o.StatusId = 1 AND o.OrderDate > NOW() - INTERVAL 24 HOUR
+        AND EXISTS (SELECT 1 FROM OrderDetails od WHERE od.OrderId = o.OrderId) AND ${NOT_PAID}`,[userId]);
+    if (Number(waiting[0]?.n ?? 0)>=MAX_UNPAID_ORDERS) reject(`Bạn đang có ${MAX_UNPAID_ORDERS} đơn chưa thanh toán. Vui lòng thanh toán hoặc hủy một đơn đang chờ trước khi đặt thêm.`,409);
+    if (!large) return;
+    // Any status: cancelling or letting a large order expire must not free a new slot.
+    const [recent]=await connection.execute(`SELECT COUNT(*) AS n FROM Orders o WHERE o.UserId = ? AND o.OrderDate > NOW() - INTERVAL 24 HOUR
+        AND (SELECT SUM(od.Quantity) FROM OrderDetails od WHERE od.OrderId = o.OrderId) > ? AND ${NOT_PAID}`,[userId,LARGE_ORDER_UNITS]);
+    if (Number(recent[0]?.n ?? 0)>=MAX_LARGE_UNPAID_PER_DAY) reject(`Bạn đã tạo ${MAX_LARGE_UNPAID_PER_DAY} đơn trên ${LARGE_ORDER_UNITS} món chưa thanh toán trong 24 giờ qua. Vui lòng thanh toán đơn đang chờ hoặc thử lại sau.`,409);
+}
 
 async function lockActiveAccount(connection,userId) {
     const [users] = await connection.execute('SELECT UserId, IsActive FROM Users WHERE UserId = ? FOR UPDATE',[userId]);
@@ -27,17 +52,19 @@ async function createOrder(connection, userId, input) {
         if (!Number.isFinite(price) || price < 0 || price > 1e9) reject('Giá sản phẩm không hợp lệ.',503);
         lines.push({productId:item.productId,quantity:item.quantity,price});
     }
+    if (input.type !== 'reservation') await checkOrderLimits(connection,userId,input.paymentMethodId,lines);
     // Table deposit is server-owned, matching the existing 100,000 VND policy.
     let totalAmount=input.type === 'reservation' ? 100000 : lines.reduce((sum,l)=>sum+l.price*l.quantity,0);
     // Delivery fee on the goods subtotal (before voucher), same rule the app shows: free from FREE_SHIPPING_FROM.
     const shippingFee=input.type === 'reservation' || totalAmount >= FREE_SHIPPING_FROM ? 0 : SHIPPING_FEE;
     if (input.voucherId) {
-        const [rows]=await connection.execute('SELECT DiscountAmount, DiscountPercentage, MinOrderAmount FROM Vouchers WHERE VoucherId = ? AND IsActive = 1 AND ExpiryDate > NOW() FOR UPDATE',[input.voucherId]);
+        const [rows]=await connection.execute('SELECT DiscountAmount, DiscountPercentage, MinOrderAmount, MaxDiscountAmount, UsageLimit, UsageCount FROM Vouchers WHERE VoucherId = ? AND IsActive = 1 AND ExpiryDate > NOW() FOR UPDATE',[input.voucherId]);
         const v=rows[0];
         if (!v || totalAmount < Number(v.MinOrderAmount)) reject('Voucher không hợp lệ hoặc chưa đạt giá trị đơn tối thiểu.');
-        const fixed=Number(v.DiscountAmount), percent=Number(v.DiscountPercentage);
-        if (!Number.isFinite(fixed) || fixed<0 || !Number.isFinite(percent) || percent<0 || percent>100) reject('Cấu hình voucher không hợp lệ.',503);
-        totalAmount=Math.max(0,totalAmount-(fixed>0 ? fixed : Math.round(totalAmount*percent/100)));
+        if (v.UsageLimit!=null && Number(v.UsageCount)>=Number(v.UsageLimit)) reject('Mã voucher đã hết lượt sử dụng.',409);
+        const discount=voucherDiscount(totalAmount,v.DiscountAmount,v.DiscountPercentage,v.MaxDiscountAmount);
+        if (!Number.isFinite(discount)) reject('Cấu hình voucher không hợp lệ.',503);
+        totalAmount-=discount;
     }
     totalAmount=Math.round((totalAmount+shippingFee)*100)/100;
     if (!Number.isFinite(totalAmount) || totalAmount<0 || totalAmount>1e9 || (input.paymentMethodId===2 && (totalAmount<=0 || !Number.isInteger(totalAmount)))) reject('Tổng tiền không hợp lệ.');
@@ -46,6 +73,7 @@ async function createOrder(connection, userId, input) {
     const [result]=await connection.execute(`INSERT INTO Orders (OrderCode,UserId,TotalAmount,PaymentMethodId,StatusId,VoucherId,ReceiverName,ReceiverPhone,DeliveryAddress,Note) VALUES (?,?,?,?,1,?,?,?,?,?)`,
         [orderCode,userId,totalAmount,input.paymentMethodId,input.voucherId,'','','',null]);
     const orderId=result.insertId;
+    if (input.voucherId) await connection.execute('UPDATE Vouchers SET UsageCount = UsageCount + 1 WHERE VoucherId = ?',[input.voucherId]);
     await connection.execute('UPDATE Orders SET ReceiverName = ?, ReceiverPhone = ?, DeliveryAddress = ?, Note = ? WHERE OrderId = ?',[
         sealField('Orders',orderId,'ReceiverName',input.receiverName),sealField('Orders',orderId,'ReceiverPhone',input.receiverPhone),
         sealField('Orders',orderId,'DeliveryAddress',input.deliveryAddress),sealField('Orders',orderId,'Note',input.note),orderId,
@@ -62,14 +90,16 @@ async function createOrder(connection, userId, input) {
 async function restoreStock(connection,orderId) {
     const [details]=await connection.execute('SELECT FoodId,Quantity FROM OrderDetails WHERE OrderId = ? ORDER BY FoodId',[orderId]);
     for (const detail of details) await connection.execute('UPDATE Food SET Stock = Stock + ? WHERE FoodId = ?',[detail.Quantity,detail.FoodId]);
+    // Give the voucher use back. After the Food rows, the same lock order as createOrder.
+    await connection.execute('UPDATE Vouchers v JOIN Orders o ON o.VoucherId = v.VoucherId SET v.UsageCount = v.UsageCount - 1 WHERE o.OrderId = ? AND v.UsageCount > 0',[orderId]);
 }
 async function cancelOrder(connection,userId,orderId) {
     const [rows]=await connection.execute('SELECT OrderId,OrderCode,StatusId,PaymentMethodId FROM Orders WHERE OrderId = ? AND UserId = ? FOR UPDATE',[orderId,userId]);
     const order=rows[0];
     if (!order) reject('Không tìm thấy đơn hàng.',404);
     if (Number(order.StatusId)!==1) reject('Chỉ có thể hủy đơn đang chuẩn bị.',409);
-    // SePay orders are cancelled through cancelSepayOrder, which refuses once money has arrived.
-    if (Number(order.PaymentMethodId)===2) reject('Đơn SePay cần xác nhận thanh toán hoặc xử lý hoàn tiền qua hỗ trợ.',409);
+    // Unpaid SePay orders must be cancellable here too, or they sit against the waiting-order limit; refused once money has arrived.
+    if (Number(order.PaymentMethodId)===2) return cancelSepayOrder(connection,userId,orderId);
     await connection.execute('UPDATE Orders SET StatusId = 4 WHERE OrderId = ? AND UserId = ? AND StatusId = 1',[orderId,userId]);
     await restoreStock(connection,orderId);
     return {orderCode:order.OrderCode};
@@ -104,11 +134,13 @@ async function cancelSepayOrder(connection,userId,orderId) {
     if (!await cancelPendingPayment(connection,order)) reject('Đơn đã nhận tiền hoặc không còn chờ thanh toán. Vui lòng liên hệ hỗ trợ.',409);
     return {orderCode:order.OrderCode};
 }
-async function expireStalePayments(connection,minutes) {
-    const [rows]=await connection.execute(`SELECT o.OrderId FROM Orders o JOIN PaymentTransactions pt ON pt.OrderId = o.OrderId
-        WHERE o.PaymentMethodId = 2 AND o.StatusId = 1 AND pt.State = 'pending' AND o.OrderDate < NOW() - INTERVAL ? MINUTE LIMIT 50`,[String(minutes)]);
+// One transaction per order: a batch would hold one order's voucher lock while locking the next order's Food rows,
+// which can deadlock with a checkout.
+async function expireStalePayments(pool,minutes) {
+    const [rows]=await transaction(pool,c=>c.execute(`SELECT o.OrderId FROM Orders o JOIN PaymentTransactions pt ON pt.OrderId = o.OrderId
+        WHERE o.PaymentMethodId = 2 AND o.StatusId = 1 AND pt.State = 'pending' AND o.OrderDate < NOW() - INTERVAL ? MINUTE LIMIT 50`,[String(minutes)]));
     let cancelled=0;
-    for (const row of rows) if (await cancelPendingPayment(connection,await lockGatewayOrder(connection,'id',row.OrderId))) cancelled++;
+    for (const row of rows) if (await transaction(pool,async c=>cancelPendingPayment(c,await lockGatewayOrder(c,'id',row.OrderId)))) cancelled++;
     return cancelled;
 }
 async function sepayPaymentStatus(connection,userId,orderId) {
@@ -161,4 +193,4 @@ async function transaction(pool,work) {
     } catch(e) { if(connection) await connection.rollback(); throw e; }
     finally { if(connection) connection.release(); }
 }
-module.exports={SHIPPING_FEE,FREE_SHIPPING_FROM,lockActiveAccount,createOrder,cancelOrder,cancelSepayOrder,expireStalePayments,sepayPaymentStatus,handleSepayTransaction,sepaySyncCursor,transaction,cents};
+module.exports={SHIPPING_FEE,FREE_SHIPPING_FROM,voucherDiscount,lockActiveAccount,createOrder,cancelOrder,cancelSepayOrder,expireStalePayments,sepayPaymentStatus,handleSepayTransaction,sepaySyncCursor,transaction,cents};

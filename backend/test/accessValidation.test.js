@@ -142,6 +142,7 @@ function cancellationDb({owner=7,state=1,paid=false}={}) {
             assert.match(sql,/UserId = \? FOR UPDATE/);
             return [[...(args[1]===owner ? [{OrderId:12,OrderCode:'ORDTEST',StatusId:state,PaymentMethodId:paid?2:1}] : [])]];
         }
+        if(sql.startsWith('SELECT OrderId,UserId')) return [[{OrderId:12,UserId:owner,StatusId:state,PaymentMethodId:2}]];
         if(sql.startsWith('SELECT State'))return [[{State:'paid'}]];
         if(sql.startsWith('UPDATE Orders')){state=4;return [{affectedRows:1}];}
         if(sql.startsWith('SELECT FoodId,Quantity'))return [[{FoodId:1,Quantity:2}]];
@@ -171,10 +172,12 @@ function paymentDb({state:initial='pending',status:initialStatus=1,total='50000.
         if(sql.startsWith('UPDATE Orders SET StatusId = 4')){if(status!==1)return [{affectedRows:0}];status=4;return [{affectedRows:1}];}
         if(sql.startsWith('SELECT FoodId,Quantity'))return [[{FoodId:1,Quantity:2}]];
         if(sql.startsWith('UPDATE Food')){restores++;return [{affectedRows:1}];}
+        if(sql.startsWith('UPDATE Vouchers'))return [{affectedRows:0}];
         if(sql.startsWith('SELECT o.OrderId FROM Orders o'))return [state==='pending'&&status===1?[{OrderId:12}]:[]];
         throw new Error('Unexpected query: '+sql.slice(0,60));
     }};
-    return {c,state:()=>state,status:()=>status,restores:()=>restores,txNo:()=>txNo,txs};
+    const pool={getConnection:async()=>({...c,beginTransaction:async()=>{},commit:async()=>{},rollback:async()=>{},release:()=>{}})};
+    return {c,pool,state:()=>state,status:()=>status,restores:()=>restores,txNo:()=>txNo,txs};
 }
 const sepay=require('../src/services/sepayService');
 const find=content=>sepay.findPaymentCode(content);
@@ -238,7 +241,7 @@ test('SePay transaction: partial payments accumulate; overpayment is flagged; cu
     const db=paymentDb();
     assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(1,20000),find),'partial');assert.equal(db.state(),'pending');
     await assert.rejects(orderSecurity.cancelSepayOrder(db.c,7,12),{status:409});
-    assert.equal(await orderSecurity.expireStalePayments(db.c,30),0);assert.equal(db.restores(),0);
+    assert.equal(await orderSecurity.expireStalePayments(db.pool,30),0);assert.equal(db.restores(),0);
     assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(2,40000),find),'overpaid');
     assert.equal(db.state(),'paid');assert.equal(db.txNo(),'SEPAY:2;OVERPAID:10000');
     assert.equal(await orderSecurity.handleSepayTransaction(db.c,tx(3,1000),find),'overpaid');assert.equal(db.txs.size,3);
@@ -256,8 +259,8 @@ test('SePay transaction: unmatched content is recorded for reconciliation; money
 });
 test('unpaid SePay orders expire once and release stock once',async()=>{
     const db=paymentDb();
-    assert.equal(await orderSecurity.expireStalePayments(db.c,30),1);
-    assert.equal(await orderSecurity.expireStalePayments(db.c,30),0);
+    assert.equal(await orderSecurity.expireStalePayments(db.pool,30),1);
+    assert.equal(await orderSecurity.expireStalePayments(db.pool,30),0);
     assert.equal(db.state(),'failed');assert.equal(db.restores(),1);
 });
 
