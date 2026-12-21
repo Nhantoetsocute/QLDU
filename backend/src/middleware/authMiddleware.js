@@ -1,7 +1,7 @@
 const { verifyToken, credentialVersion } = require('../config/auth');
 const { id } = require('../security/validation');
 function createAuthMiddleware({ getUser = async (userId) => {
-    const [rows] = await require('../config/db').execute('SELECT UserId, IsActive, PasswordHash FROM Users WHERE UserId = ? LIMIT 1', [userId]);
+    const [rows] = await require('../config/db').execute('SELECT UserId, IsActive, PasswordHash, TokenVersion FROM Users WHERE UserId = ? LIMIT 1', [userId]);
     return rows[0];
 } } = {}) {
     return async (req, res, next) => {
@@ -13,7 +13,7 @@ function createAuthMiddleware({ getUser = async (userId) => {
         try {
             const user = await getUser(decoded.userId);
             if (!user || Number(user.IsActive) !== 1 || typeof user.PasswordHash !== 'string'
-                || decoded.cv !== credentialVersion(user.PasswordHash)) {
+                || decoded.cv !== credentialVersion(user.PasswordHash, user.TokenVersion ?? 0)) {
                 return res.status(401).json({error:'Phiên đăng nhập đã bị thu hồi. Vui lòng đăng nhập lại.'});
             }
             // Only the database identity is carried forward; request role/userId claims are never trusted.

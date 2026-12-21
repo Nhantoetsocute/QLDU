@@ -45,12 +45,18 @@ test('auth limiter blocks bursts, separates IPs and expires entries', () => {
     assert.equal(passes, 4);
 });
 
-test('auth limiter also blocks repeated attempts against one account from different IPs', () => {
-    const limit = createLimit({limit:2});
-    let passed=0,blocked=0;
-    const res={set(){},status(code){assert.equal(code,429);blocked++;return this;},json(){}};
-    for(const ip of ['a','b','c']) limit({ip,body:{email:' Test@Example.com '}},res,()=>passed++);
-    assert.equal(passed,2);assert.equal(blocked,1);
+test('auth limiter hard-limits (email, IP) pairs without 429-blocking another IP for the same email', () => {
+    const limit = createLimit({ limit: 10, pairLimit: 2 });
+    let passed = 0, blocked = 0;
+    const res = { set() {}, status(code) { assert.equal(code, 429); blocked++; return this; }, json() {} };
+    // IP 'a' hits pairLimit on the 3rd request for the same email.
+    for (let i = 0; i < 3; i++) limit({ ip: 'a', body: { email: ' Test@Example.com ' } }, res, () => passed++);
+    assert.equal(passed, 2);
+    assert.equal(blocked, 1);
+    // Victim on IP 'b' is NOT 429'd for the same email.
+    limit({ ip: 'b', body: { email: 'test@example.com' } }, res, () => passed++);
+    assert.equal(passed, 3);
+    assert.equal(blocked, 1);
 });
 
 

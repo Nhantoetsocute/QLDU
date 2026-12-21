@@ -87,9 +87,23 @@ export const UserProfileProvider = ({ children }) => {
   }, [clearIdentity, runTokenTask]);
 
   const logoutContext = useCallback(async () => {
+    const currentToken = token || await tokenStorage.get().catch(() => null);
     ++sessionEpoch.current;
     clearIdentity();
     setIsLoading(false);
+    if (currentToken) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      await fetch(apiUrl('/api/auth/logout'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${currentToken}`,
+        },
+        body: '{}',
+        signal: controller.signal,
+      }).catch(() => {}).finally(() => clearTimeout(timeout));
+    }
     const results = await Promise.allSettled([
       runTokenTask(() => tokenStorage.remove()),
       clearAccountLocalData(AsyncStorage),
@@ -97,7 +111,7 @@ export const UserProfileProvider = ({ children }) => {
     if (results.some((result) => result.status === 'rejected')) {
       throw new Error('Chưa thể xóa hết dữ liệu trên thiết bị. Vui lòng thử đăng xuất lại.');
     }
-  }, [clearIdentity, runTokenTask]);
+  }, [token, clearIdentity, runTokenTask]);
 
   const updateProfile = useCallback((nextProfile) => {
     setProfile((previous) => previous ? normalizeProfile({ ...previous, ...nextProfile }) : null);

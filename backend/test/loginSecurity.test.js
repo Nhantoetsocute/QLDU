@@ -119,22 +119,34 @@ test('slow guessing spaced 31 seconds apart still locks on the fourth failure',a
     assert.equal(f.user.LockedUntil.getTime(),f.time()+30_000);
 });
 
-test('failure counter resets after 15 minutes without a new failure, but not once an account was locked',async()=>{
+test('failure counter resets after 15 minutes before lock, and decays after lock expiry instead of sticking forever',async()=>{
     const f=loginFixture();
     await f.service.authenticate('login@example.invalid','wrong');
     await f.service.authenticate('login@example.invalid','wrong');
     f.advance(FAILURE_WINDOW_MS);
     await f.service.authenticate('login@example.invalid','wrong');
     assert.equal(f.user.FailedLoginAttempts,1);
+    // Trigger 4th failure -> locked for 30s.
     for(let i=0;i<3;i++) await f.service.authenticate('login@example.invalid','wrong');
-    f.advance(24*60*60*1000);
+    assert.equal(f.user.FailedLoginAttempts,4);
+    // 30s lock expires + 30 min quiet (2 decay steps) -> prior 4 decays to 2, next failure is 3 (no lock).
+    f.advance(LOCK_STEP_SECONDS*1000 + 2*FAILURE_WINDOW_MS);
+    const afterDecay=await f.service.authenticate('login@example.invalid','wrong');
+    assert.equal(afterDecay.locked,false);
+    assert.equal(f.user.FailedLoginAttempts,3);
+    assert.equal(f.user.LockedUntil,null);
+    // Trigger lock again, then wait 24h -> resets fully so next failure is 1.
     await f.service.authenticate('login@example.invalid','wrong');
-    assert.equal(f.user.FailedLoginAttempts,5);
-    assert.ok(f.user.LockedUntil.getTime()>f.time());
+    assert.equal(f.user.FailedLoginAttempts,4);
+    f.advance(24*60*60*1000 + LOCK_STEP_SECONDS*1000);
+    const afterDay=await f.service.authenticate('login@example.invalid','wrong');
+    assert.equal(afterDay.locked,false);
+    assert.equal(f.user.FailedLoginAttempts,1);
+    assert.equal(f.user.LockedUntil,null);
 });
 
 test('the stored failure count stays within the SMALLINT column',async()=>{
-    const f=loginFixture({FailedLoginAttempts:65535,LockedUntil:new Date(0)});
+    const f=loginFixture({FailedLoginAttempts:65535,LockedUntil:new Date(Date.UTC(2026,10,8,0,0,0)-1000)});
     await f.service.authenticate('login@example.invalid','wrong');
     assert.ok(f.user.FailedLoginAttempts<=65535);
     assert.equal(f.user.LoginLockDurationSeconds,LOCK_MAX_SECONDS);

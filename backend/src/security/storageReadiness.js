@@ -2,9 +2,9 @@ const vault = require('./cryptoVault');
 async function assertStorageReady(pool) {
     vault.validateKeys();
     const [loginColumns]=await pool.execute(
-        "SELECT COUNT(DISTINCT COLUMN_NAME) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Users' AND COLUMN_NAME IN ('FailedLoginAttempts','FirstFailedLoginAt','LastFailedLoginAt','LockedUntil','LoginLockDurationSeconds')",
+        "SELECT COUNT(DISTINCT COLUMN_NAME) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Users' AND COLUMN_NAME IN ('FailedLoginAttempts','FirstFailedLoginAt','LastFailedLoginAt','LockedUntil','LoginLockDurationSeconds','OTPIssueCount','OTPIssueWindowStart','TokenVersion')",
     );
-    if(Number(loginColumns[0]?.n)!==5) {
+    if(Number(loginColumns[0]?.n)!==8) {
         const error=new Error('Login security migration required.');error.code='LOGIN_SECURITY_MIGRATION_REQUIRED';throw error;
     }
     const [rows]=await pool.execute("SELECT MetaKey, MetaValue FROM AppSecurityMetadata WHERE MetaKey IN ('storage_v1','storage_keycheck','storage_canary')");

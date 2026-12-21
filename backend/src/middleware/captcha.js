@@ -4,11 +4,14 @@ const { ipKey } = require('./ipKey');
 
 const TTL_MS = 5 * 60 * 1000;
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const MESSAGES = {
     CAPTCHA_REQUIRED: 'Vui lòng nhập mã xác nhận.',
     CAPTCHA_INVALID: 'Mã xác nhận không đúng hoặc đã hết hạn.',
 };
 // Digit outlines on a 20x32 grid, drawn as paths so rendering needs no system font.
+// NOTE: Built-in image CAPTCHA is only a fallback when Cloudflare Turnstile is not configured.
+// Do not rely on it alone to protect login lockout or OTP issuance.
 const DIGITS = [
     'M10 2C1 2 1 30 10 30C19 30 19 2 10 2Z',
     'M4 9L11 2V30',
@@ -21,12 +24,67 @@ const DIGITS = [
     'M10 2C2 2 2 16 10 16C18 16 18 2 10 2M10 16C1 16 1 30 10 30C19 30 19 16 10 16',
     'M17 11C14 19 3 19 3 10C3-1 17-1 17 11C17 20 13 28 5 30',
 ];
+// Matched dark palette shared by both digits and noise so simple color/luminance thresholds cannot strip noise.
+const INK_PALETTE = ['#1b1b1b', '#242024', '#1e252b', '#2b1e1e', '#232820'];
+const pickInk = () => INK_PALETTE[randomInt(0, INK_PALETTE.length)];
 
 function renderCaptcha(code) {
-    const digits = [...code].map((digit, i) => `<path d="${DIGITS[digit]}" stroke="#222" stroke-width="3" transform="translate(${14 + i * 28 + randomInt(-3, 4)} ${12 + randomInt(-6, 7)}) rotate(${randomInt(-18, 19)} 10 16)"/>`);
-    const noise = Array.from({ length: 6 }, () => `<path d="M${randomInt(0, 30)} ${randomInt(0, 56)}Q${randomInt(40, 120)} ${randomInt(-20, 76)} ${randomInt(130, 160)} ${randomInt(0, 56)}" stroke="#777" stroke-width="1.2"/>`);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="112" viewBox="0 0 160 56" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="160" height="56" fill="#f4ecd8"/>${digits.join('')}${noise.join('')}</svg>`;
+    const digits = [...code].map((digit, i) => {
+        const tx = 12 + i * 27 + randomInt(-4, 5);
+        const ty = 12 + randomInt(-6, 7);
+        const rot = randomInt(-22, 23);
+        const sx = (randomInt(88, 114) / 100).toFixed(2);
+        const sy = (randomInt(88, 114) / 100).toFixed(2);
+        const skew = randomInt(-12, 13);
+        const width = (randomInt(24, 37) / 10).toFixed(1);
+        return `<path d="${DIGITS[digit]}" stroke="${pickInk()}" stroke-width="${width}" transform="translate(${tx} ${ty}) rotate(${rot} 10 16) skewX(${skew}) scale(${sx} ${sy})"/>`;
+    });
+    const darkNoise = Array.from({ length: 7 }, () =>
+        `<path d="M${randomInt(0, 35)} ${randomInt(0, 56)}Q${randomInt(35, 125)} ${randomInt(-18, 74)} ${randomInt(125, 160)} ${randomInt(0, 56)}" stroke="${pickInk()}" stroke-width="${(randomInt(12, 22) / 10).toFixed(1)}" opacity="0.85"/>`
+    );
+    const cuts = Array.from({ length: 4 }, () =>
+        `<path d="M${randomInt(0, 30)} ${randomInt(4, 52)}Q${randomInt(45, 115)} ${randomInt(-10, 66)} ${randomInt(130, 160)} ${randomInt(4, 52)}" stroke="#f4ecd8" stroke-width="1.3"/>`
+    );
+    const dots = Array.from({ length: 18 }, () =>
+        `<circle cx="${randomInt(4, 156)}" cy="${randomInt(4, 52)}" r="${(randomInt(8, 16) / 10).toFixed(1)}" fill="${pickInk()}" opacity="0.7"/>`
+    );
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="112" viewBox="0 0 160 56" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="160" height="56" fill="#f4ecd8"/>${digits.join('')}${darkNoise.join('')}${cuts.join('')}${dots.join('')}</svg>`;
     return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
+// Optional Cloudflare Turnstile verifier (activated when CAPTCHA_PROVIDER=turnstile and TURNSTILE_SECRET_KEY is set).
+function createTurnstileVerifier({
+    secretKey = process.env.TURNSTILE_SECRET_KEY,
+    expectedHostname = process.env.TURNSTILE_HOSTNAME,
+    fetchImpl = fetch,
+    timeoutMs = 5000,
+} = {}) {
+    return {
+        provider: 'turnstile',
+        async issue() {
+            return { provider: 'turnstile', siteKey: process.env.TURNSTILE_SITE_KEY || '' };
+        },
+        async verify(_captchaId, token, remoteIp) {
+            if (!secretKey || typeof token !== 'string' || !token.trim() || token.length > 2048) return false;
+            try {
+                const body = new URLSearchParams({ secret: secretKey, response: token.trim() });
+                if (remoteIp && remoteIp !== 'unknown') body.set('remoteip', remoteIp);
+                const response = await fetchImpl(TURNSTILE_VERIFY_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body,
+                    signal: AbortSignal.timeout(timeoutMs),
+                });
+                if (!response.ok) return false;
+                const data = await response.json().catch(() => null);
+                if (!data || data.success !== true) return false;
+                if (expectedHostname && data.hostname !== expectedHostname) return false;
+                return true;
+            } catch {
+                return false;
+            }
+        },
+    };
 }
 
 // In-memory, single server. Multiple replicas would need a shared store.
@@ -36,6 +94,7 @@ function createCaptchaStore({
 } = {}) {
     const entries = new Map();
     return {
+        provider: 'builtin',
         async issue() {
             const time = now();
             for (const [key, value] of entries) if (value.until <= time) entries.delete(key);
@@ -52,6 +111,13 @@ function createCaptchaStore({
             return Boolean(entry) && entry.until > now() && entry.code === answer;
         },
     };
+}
+
+function createConfiguredCaptchaStore(options) {
+    if (process.env.CAPTCHA_PROVIDER === 'turnstile' && process.env.TURNSTILE_SECRET_KEY) {
+        return createTurnstileVerifier();
+    }
+    return createCaptchaStore(options);
 }
 
 // Failed logins per email and per IP, counted the same whether or not the account exists.
@@ -79,37 +145,49 @@ function createLoginFailureTracker({ threshold = 2, windowMs = FAILURE_WINDOW_MS
         },
         // Clears the email; the IP only gets back the attempt that just succeeded.
         succeed(email, ip) {
-            const [emailKey, ipKey] = keys(email, ip);
+            const [emailKey, ipKeyValue] = keys(email, ip);
             entries.delete(emailKey);
-            const entry = entries.get(ipKey);
-            if (entry && --entry.count <= 0) entries.delete(ipKey);
+            const entry = entries.get(ipKeyValue);
+            if (entry && --entry.count <= 0) entries.delete(ipKeyValue);
         },
     };
 }
 
-function passesCaptcha(store, req, res) {
+async function passesCaptcha(store, req, res) {
     const { captchaId, captcha } = req.body;
+    const isTurnstile = store.provider === 'turnstile';
     let code;
-    if (!captchaId || !captcha) code = 'CAPTCHA_REQUIRED';
-    else if (!store.verify(captchaId, captcha)) code = 'CAPTCHA_INVALID';
+    if ((!isTurnstile && !captchaId) || !captcha) code = 'CAPTCHA_REQUIRED';
+    else if (!await store.verify(captchaId, captcha, ipKey(req.ip))) code = 'CAPTCHA_INVALID';
     if (code) res.status(400).json({ error: MESSAGES[code], code });
     return !code;
 }
 
-const requireCaptcha = (store) => (req, res, next) => {
-    if (passesCaptcha(store, req, res)) next();
+const requireCaptcha = (store) => async (req, res, next) => {
+    try {
+        if (await passesCaptcha(store, req, res)) next();
+    } catch (error) { next(error); }
 };
 
-const loginCaptcha = (store, tracker) => (req, res, next) => {
-    const { email } = req.body; // lowercased by the login schema
-    if (tracker.required(email, req.ip) && !passesCaptcha(store, req, res)) return;
-    // Counted before the password check so a parallel burst cannot skip the captcha; success refunds it.
-    tracker.record(email, req.ip);
-    req.loginAttempt = {
-        captchaNeeded: () => tracker.required(email, req.ip),
-        succeeded: () => tracker.succeed(email, req.ip),
-    };
-    next();
+const loginCaptcha = (store, tracker) => async (req, res, next) => {
+    try {
+        const { email } = req.body; // lowercased by the login schema
+        if (tracker.required(email, req.ip) && !await passesCaptcha(store, req, res)) return;
+        // Counted before the password check so a parallel burst cannot skip the captcha; success refunds it.
+        tracker.record(email, req.ip);
+        req.loginAttempt = {
+            captchaNeeded: () => tracker.required(email, req.ip),
+            succeeded: () => tracker.succeed(email, req.ip),
+        };
+        next();
+    } catch (error) { next(error); }
 };
 
-module.exports = { createCaptchaStore, createLoginFailureTracker, requireCaptcha, loginCaptcha };
+module.exports = {
+    createCaptchaStore,
+    createTurnstileVerifier,
+    createConfiguredCaptchaStore,
+    createLoginFailureTracker,
+    requireCaptcha,
+    loginCaptcha,
+};

@@ -41,7 +41,7 @@ test('apiRateLimit blocks bursts, returns Retry-After, supports multi-key and re
     assert.equal(run('3.3.3.3', 7).passed, true);
 });
 
-test('apiRateLimit and chatRateLimit bound memory with maxEntries', () => {
+test('apiRateLimit and chatRateLimit bound memory with maxEntries by evicting the oldest entry instead of 429-blocking new clients', () => {
     const apiLimit = createApiRateLimit({ limit: 5, maxEntries: 2 });
     const chatLimit = createChatRateLimit({ max: 5, maxEntries: 2 });
     const call = (mw, ip) => {
@@ -52,11 +52,11 @@ test('apiRateLimit and chatRateLimit bound memory with maxEntries', () => {
     };
     assert.equal(call(apiLimit, 'a'), 200);
     assert.equal(call(apiLimit, 'b'), 200);
-    assert.equal(call(apiLimit, 'c'), 429);
+    assert.equal(call(apiLimit, 'c'), 200);
 
     assert.equal(call(chatLimit, 'a'), 200);
     assert.equal(call(chatLimit, 'b'), 200);
-    assert.equal(call(chatLimit, 'c'), 429);
+    assert.equal(call(chatLimit, 'c'), 200);
 });
 
 test('Express 5 foodQuery preserves canonicalized query on req.validatedQuery and foodController escapes LIKE wildcards', async (t) => {

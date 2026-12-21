@@ -69,7 +69,7 @@ exports.register = async (req, res) => {
     } catch (error) {
         console.error('Register error:', error.code || 'REQUEST_FAILED');
         if (error.code === 'ER_DUP_ENTRY') {
-            return res.status(400).json({ error: "Email hoặc Phone đã tồn tại" });
+            return res.status(400).json({ error: "Không thể hoàn tất đăng ký với thông tin này. Vui lòng kiểm tra lại hoặc đăng nhập." });
         }
         if (error.code === 'WEAK_PASSWORD') return res.status(400).json({error:error.message,code:error.code});
         if (error.code === 'PASSWORD_CHECK_UNAVAILABLE') return res.status(503).json({error:error.message});
@@ -94,7 +94,7 @@ exports.login = async (req, res) => {
         });
         req.loginAttempt?.succeeded();
         const user=result.user;
-        const token = signToken({userId:user.UserId},user.PasswordHash);
+        const token = signToken({userId:user.UserId},user.PasswordHash,user.TokenVersion ?? 0);
 
         // Build full avatar URL
         let avatarFullUrl = null;
@@ -117,6 +117,19 @@ exports.login = async (req, res) => {
     } catch (error) {
         console.error('Login error:', error.code || 'REQUEST_FAILED');
         res.status(500).json({ error: "Lỗi máy chủ" });
+    }
+};
+
+exports.logout = async (req, res) => {
+    try {
+        await pool.execute(
+            'UPDATE Users SET TokenVersion = TokenVersion + 1 WHERE UserId = ? AND IsActive = 1',
+            [req.user.userId],
+        );
+        res.json({ message: 'Đăng xuất thành công.' });
+    } catch (error) {
+        console.error('Logout error:', error.code || 'REQUEST_FAILED');
+        res.status(500).json({ error: 'Lỗi máy chủ.' });
     }
 };
 
@@ -158,11 +171,17 @@ const recoveryMessage = {message:'Nếu tài khoản hợp lệ, mã OTP sẽ đ
 exports.forgotPassword = async (req,res,next) => {
     try {
         const challenge = await otpService.issue(req.body.email);
-        if (challenge) {
-            const sent = await emailService.sendOTP(req.body.email,challenge.otpCode);
-            if (!sent) await otpService.revokeIssued(challenge);
-        }
+        // Respond immediately before SMTP I/O so response timing does not distinguish existing accounts.
         res.json(recoveryMessage);
+        if (challenge) {
+            Promise.resolve()
+                .then(() => emailService.sendOTP(req.body.email,challenge.otpCode))
+                .then(sent => sent ? null : otpService.revokeIssued(challenge))
+                .catch(error => {
+                    console.error('ForgotPassword email dispatch failed:', error?.code || 'EMAIL_FAILED');
+                    return otpService.revokeIssued(challenge).catch(() => {});
+                });
+        }
     } catch(error) { next(error); }
 };
 exports.verifyOTP = async (req,res,next) => {

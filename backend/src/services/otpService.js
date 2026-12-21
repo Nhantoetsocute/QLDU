@@ -5,21 +5,56 @@ const { transaction } = require('./orderSecurityService');
 const { passwordHashRounds, validPassword } = require('../config/auth');
 const { assertPasswordAllowed, PasswordPolicyError } = require('../security/passwordPolicy');
 const MAX_ATTEMPTS = 5;
+const MAX_DAILY_ISSUES = 5;
+const ISSUE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-function createOtpService({ pool, vault = cryptoVault, now = Date.now, randomCode = () => randomInt(100000,1000000).toString(), hashPassword = (value) => bcrypt.hash(value,passwordHashRounds()), checkPassword = assertPasswordAllowed } = {}) {
+function asDate(value) {
+    if (value instanceof Date) return value;
+    if (typeof value === 'string' || typeof value === 'number') {
+        const parsed = new Date(value);
+        if (Number.isFinite(parsed.getTime())) return parsed;
+    }
+    return null;
+}
+
+function createOtpService({
+    pool,
+    vault = cryptoVault,
+    now = Date.now,
+    randomCode = () => randomInt(100000,1000000).toString(),
+    hashPassword = (value) => bcrypt.hash(value,passwordHashRounds()),
+    checkPassword = assertPasswordAllowed,
+    maxDailyIssues = MAX_DAILY_ISSUES,
+    issueWindowMs = ISSUE_WINDOW_MS,
+} = {}) {
     if (!pool) throw new Error('OTP service requires a database pool.');
     const lookup = email => vault.blindIndex(email.trim().toLowerCase(),'Users.Email');
     async function issue(email) {
         return transaction(pool,async connection => {
-            const [users] = await connection.execute('SELECT UserId, IsActive FROM Users WHERE EmailLookup = ? LIMIT 1 FOR UPDATE',[lookup(email)]);
+            const [users] = await connection.execute(
+                'SELECT UserId, IsActive, OTPIssueCount, OTPIssueWindowStart FROM Users WHERE EmailLookup = ? LIMIT 1 FOR UPDATE',
+                [lookup(email)],
+            );
             const user = users[0];
             if (!user || Number(user.IsActive)!==1) return null;
+
+            // Persisted daily cap per account so re-issuing cannot reset OTPAttempts indefinitely.
+            const currentTime = now();
+            const windowStart = asDate(user.OTPIssueWindowStart)?.getTime();
+            const sameWindow = windowStart !== undefined && windowStart !== null && currentTime - windowStart < issueWindowMs;
+            const currentCount = sameWindow ? Number(user.OTPIssueCount || 0) : 0;
+            if (currentCount >= maxDailyIssues) return null;
+
             const otpCode = randomCode();
             if (!/^\d{6}$/.test(otpCode)) throw new Error('Invalid OTP generator.');
             // DATETIME stores whole seconds. Bind the verifier to exactly that persisted expiry.
-            const expiry = new Date(Math.floor((now()+10*60*1000)/1000)*1000);
+            const expiry = new Date(Math.floor((currentTime+10*60*1000)/1000)*1000);
+            const nextWindowStart = sameWindow ? new Date(windowStart) : new Date(Math.floor(currentTime/1000)*1000);
             const digest = vault.otpDigest(user.UserId,expiry,otpCode);
-            await connection.execute('UPDATE Users SET OTPCode = NULL, OTPHash = ?, OTPExpiry = ?, OTPAttempts = 0 WHERE UserId = ? AND IsActive = 1',[digest,expiry,user.UserId]);
+            await connection.execute(
+                'UPDATE Users SET OTPCode = NULL, OTPHash = ?, OTPExpiry = ?, OTPAttempts = 0, OTPIssueCount = ?, OTPIssueWindowStart = ? WHERE UserId = ? AND IsActive = 1',
+                [digest,expiry,currentCount+1,nextWindowStart,user.UserId],
+            );
             return {userId:user.UserId,otpCode,digest};
         });
     }
@@ -54,4 +89,4 @@ function createOtpService({ pool, vault = cryptoVault, now = Date.now, randomCod
     }
     return {issue,revokeIssued,verify:(email,otp)=>check(email,otp),reset:(email,otp,password)=>check(email,otp,password)};
 }
-module.exports={createOtpService,MAX_ATTEMPTS};
+module.exports={createOtpService,MAX_ATTEMPTS,MAX_DAILY_ISSUES,ISSUE_WINDOW_MS};

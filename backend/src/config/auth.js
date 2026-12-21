@@ -11,12 +11,18 @@ function getSecret() {
 }
 const options = { algorithm: 'HS256', issuer: 'qldu-api', audience: 'qldu-app', expiresIn: '1d' };
 exports.getSecret = getSecret;
-const credentialVersion = (hash) => {
+const credentialVersion = (hash, tokenVersion = 0) => {
     const key = Buffer.from(hkdfSync('sha256', Buffer.from(getSecret()), Buffer.alloc(0), 'qldu:credential-fingerprint:v1', 32));
-    return 'v1:' + createHmac('sha256', key).update(hash).digest('hex');
+    const version = Number.isInteger(Number(tokenVersion)) && Number(tokenVersion) >= 0 ? Number(tokenVersion) : 0;
+    const material = version > 0 ? `${hash}:tv:${version}` : hash;
+    return 'v1:' + createHmac('sha256', key).update(material).digest('hex');
 };
 exports.credentialVersion = credentialVersion;
-exports.signToken = (payload, passwordHash) => jwt.sign({ userId:payload.userId, ...(passwordHash ? { cv: credentialVersion(passwordHash) } : {}) }, getSecret(), options);
+exports.signToken = (payload, passwordHash, tokenVersion = 0) => jwt.sign(
+    { userId: payload.userId, ...(passwordHash ? { cv: credentialVersion(passwordHash, tokenVersion) } : {}) },
+    getSecret(),
+    options,
+);
 exports.verifyToken = (token) => jwt.verify(token, getSecret(), {
     algorithms: ['HS256'], issuer: options.issuer, audience: options.audience,
 });

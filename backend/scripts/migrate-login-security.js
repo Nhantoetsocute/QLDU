@@ -5,6 +5,9 @@ const COLUMNS = [
     ['LastFailedLoginAt','DATETIME NULL'],
     ['LockedUntil','DATETIME NULL'],
     ['LoginLockDurationSeconds','INT UNSIGNED NOT NULL DEFAULT 0'],
+    ['OTPIssueCount','SMALLINT UNSIGNED NOT NULL DEFAULT 0'],
+    ['OTPIssueWindowStart','DATETIME NULL'],
+    ['TokenVersion','INT UNSIGNED NOT NULL DEFAULT 0'],
 ];
 
 async function applyLoginSecurityMigration(connection) {
