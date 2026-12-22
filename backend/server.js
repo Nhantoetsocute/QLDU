@@ -2,6 +2,8 @@ require('dotenv').config();
 require('./src/config/auth').getSecret();
 require('./src/config/auth').passwordHashRounds();
 require('./src/security/cryptoVault').validateKeys();
+// Thiếu một phần biến R2_* thì dừng ngay, không lặng lẽ rơi về lưu đĩa.
+const avatarStorageMode = require('./src/security/avatarStorage').validateAvatarStorage();
 const transport = require('./src/security/transport');
 transport.validateTransportConfig();
 const express = require('express');
@@ -105,6 +107,7 @@ require('./src/security/storageReadiness').assertStorageReady(pool).then(() => {
     server = app.listen(PORT, process.env.HOST || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0'), () => {
         console.log(`QuanLyBanNuoc Backend đang chạy tại: http://localhost:${PORT}`);
         console.log(` Health check: http://localhost:${PORT}/api/health`);
+        console.log(` Lưu ảnh đại diện: ${avatarStorageMode === 'r2' ? 'Cloudflare R2 (đã mã hóa)' : 'đĩa cục bộ (đã mã hóa)'}`);
         // Pull new SePay transfers, then release stock of orders left unpaid; errors are logged, never crash the server.
         setInterval(() => require('./src/controllers/sepayController').tick().catch(e => console.error('SEPAY_SYNC:', e.code || e.message)), 15_000).unref();
         if (process.env.BACKUP_DIR) require('./src/services/backupService').startBackupSchedule();
