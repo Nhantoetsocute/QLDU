@@ -86,6 +86,8 @@ test('percentage discounts are capped at MaxDiscountAmount; fixed discounts are 
     assert.equal(await total(tenPercent),480000);
     assert.equal(await total({...tenPercent,MaxDiscountAmount:null}),450000);
     assert.equal(await total({...tenPercent,DiscountAmount:'50000.00'}),450000);
+    // The cap is for percentage discounts: a zero cap must not disable a fixed one.
+    assert.equal(await total({...tenPercent,DiscountAmount:'50000.00',MaxDiscountAmount:'0.00'}),450000);
 });
 
 test('a voucher use is counted on order and given back on cancel',async()=>{

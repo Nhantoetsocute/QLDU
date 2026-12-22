@@ -42,7 +42,7 @@ API riêng tư kiểm tra JWT rồi truy vấn trạng thái tài khoản ở m�
 
 Login, đăng ký, OTP, khôi phục mật khẩu, hồ sơ, giỏ hàng, đặt hàng, voucher, phân trang và callback thanh toán đều có kiểm tra kiểu dữ liệu, giới hạn độ dài/giá trị và danh sách trường cho phép. Số lượng là số nguyên 1–99, tối đa 50 món và không cho lặp mã sản phẩm. Giá từ client chỉ là dữ liệu hiển thị, không được dùng tính tiền. Số tiền cọc bàn cố định ở server là 100.000 VND, theo chính sách hiện có ở StoreScreen. Body JSON giới hạn 64KB. Login có thông báo lỗi chung và bcrypt so sánh giả cho email chưa tồn tại; giới hạn thử xác thực áp dụng cả theo IP và email.
 
-Đặt hàng khóa hàng tồn và kiểm tra sản phẩm đang bán trong transaction; hủy COD khóa đơn theo cả OrderId/UserId, chỉ hoàn kho một lần. Mỗi API trả chi tiết đơn kiểm tra chủ sở hữu trước khi lấy các dòng món; các trường đầu ra được liệt kê rõ thay vì SELECT *. Đơn VNPay không cho khách tự hủy qua API hủy COD vì phiên gateway đang chờ vẫn có thể thu tiền; liên hệ hỗ trợ để đối soát/hoàn tiền.
+Đặt hàng khóa hàng tồn và kiểm tra sản phẩm đang bán trong transaction; hủy COD khóa đơn theo cả OrderId/UserId, chỉ hoàn kho một lần. Mỗi API trả chi tiết đơn kiểm tra chủ sở hữu trước khi lấy các dòng món; các trường đầu ra được liệt kê rõ thay vì SELECT *. Đơn SePay chưa nhận tiền được chủ đơn hủy; backend đồng bộ giao dịch SePay ngay trước khi hủy, không đồng bộ được thì từ chối. Đơn đã nhận tiền phải liên hệ hỗ trợ để đối soát/hoàn tiền.
 
 ### Cài đặt database và thanh toán
 

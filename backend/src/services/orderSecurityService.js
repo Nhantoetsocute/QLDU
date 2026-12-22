@@ -11,7 +11,7 @@ const NOT_PAID="NOT EXISTS (SELECT 1 FROM PaymentTransactions pt WHERE pt.OrderI
 // Fixed amount wins over percentage; the cap applies to percentage discounts only.
 // NaN means the voucher row is misconfigured: validation and checkout both refuse it.
 function voucherDiscount(amount,fixed,percent,cap) {
-    const f=Number(fixed), p=Number(percent), c=cap==null ? Infinity : Number(cap);
+    const f=Number(fixed), p=Number(percent), c=cap==null || f>0 ? Infinity : Number(cap);
     if (!Number.isFinite(f) || f<0 || !(p>=0 && p<=100) || !(c>0)) return NaN;
     return Math.min(amount, f>0 ? f : Math.min(Math.round(amount*p/100),Math.floor(c)));
 }

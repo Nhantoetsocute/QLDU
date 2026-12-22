@@ -31,14 +31,32 @@ exports.status = async (req, res, next) => {
     } catch (error) { next(error); }
 };
 
+// Before a customer cancels: pull pending transfers, so money already sent refuses the cancel instead of needing a refund.
+// Same rule as tick(): without a successful sync, do not cancel.
+exports.syncBeforeCancel = async (userId, orderId) => {
+    let order;
+    try { order = await security.transaction(pool, c => security.sepayPaymentStatus(c, userId, orderId)); }
+    catch (error) { if (error.status === 404) return; throw error; } // not this user's SePay order: the cancel itself answers
+    if (order.State !== 'pending' || Number(order.StatusId) !== 1 || order.received > 0) return;
+    // A sync already running may have asked SePay before this transfer arrived: let it finish, then ask again.
+    // Forced calls stay CANCEL_SYNC_GAP_MS apart so repeated cancels cannot push the shared token into 429.
+    if (syncing) await syncing.catch(() => {});
+    const wait = lastSyncAt + CANCEL_SYNC_GAP_MS - Date.now();
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    const synced = await exports.syncTransactions({ force: true }).catch(error => { console.error('SEPAY_SYNC:', error.message); return null; });
+    if (synced === null) throw Object.assign(new Error('Chưa kiểm tra được giao dịch SePay. Vui lòng thử hủy lại sau ít phút.'), { status: 409 });
+};
+
 // POST /api/sepay/orders/:id/cancel — owner cancels before paying; refused once any money arrived.
 exports.cancel = async (req, res, next) => {
     try {
+        await exports.syncBeforeCancel(req.user.userId, req.params.id);
         res.json(await security.transaction(pool, c => security.cancelSepayOrder(c, req.user.userId, req.params.id)));
     } catch (error) { next(error); }
 };
 
 // ---- Pull new bank transactions from SePay (no public webhook needed) ----
+const CANCEL_SYNC_GAP_MS = 1000;
 const SYNC_MIN_INTERVAL_MS = 5000; // app polls every few seconds; SePay allows ~2 requests/second per token
 let syncing = null, lastSyncAt = 0, blockedUntil = 0;
 
