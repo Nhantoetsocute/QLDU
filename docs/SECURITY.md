@@ -115,7 +115,7 @@ Mật khẩu mới cần ít nhất 12 ký tự và tối đa 72 byte cho bcrypt
 
 ## CAPTCHA
 
-`GET /api/auth/captcha` (tối đa 30 lần/phút/IP) trả `captchaId` và ảnh PNG 5 chữ số; mã hết hạn sau 5 phút và chỉ dùng một lần. Đăng ký và quên mật khẩu luôn cần `captchaId` + `captcha`; đăng nhập chỉ cần sau 2 lần sai trong 15 phút theo email hoặc IP, tính giống nhau cho email có và không tồn tại. Yêu cầu bị từ chối vì captcha trả 400 và không tính vào khóa tài khoản. Mã và bộ đếm lưu trong bộ nhớ của một server. CAPTCHA tự tạo này chỉ cản script đơn giản, không chống được OCR chuyên dụng, và chưa có phương án âm thanh cho người khiếm thị.
+`GET /api/auth/captcha` (tối đa 30 lần/phút/IP) trả `captchaId` và ảnh PNG 5 chữ số; mã hết hạn sau 5 phút và chỉ dùng một lần. Đăng ký và quên mật khẩu luôn cần `captchaId` + `captcha`; đăng nhập chỉ cần sau 2 lần sai trong 1 giờ theo email hoặc IP, tính giống nhau cho email có và không tồn tại. Yêu cầu bị từ chối vì captcha trả 400 và không tính vào khóa tài khoản. Mã và bộ đếm lưu trong bộ nhớ của một server. CAPTCHA tự tạo này chỉ cản script đơn giản, không chống được OCR chuyên dụng, và chưa có phương án âm thanh cho người khiếm thị.
 
 ## Chạy backend công khai và kiểm tra
 

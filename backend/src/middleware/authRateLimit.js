@@ -28,11 +28,13 @@ module.exports = function createAuthRateLimit({
                 entry = { count: 0, until: time + windowMs };
                 entries.set(key, entry);
             }
-            counted.push(entry);
             if (++entry.count > keyLimit) {
+                // A refused request must not use up the IP's allowance shared with other accounts.
+                for (const earlier of counted) earlier.count--;
                 res.set('Retry-After', String(Math.max(1, Math.ceil((entry.until - time) / 1000))));
                 return res.status(429).json({ error: 'Quá nhiều yêu cầu xác thực. Vui lòng thử lại sau.' });
             }
+            counted.push(entry);
         }
         // Lets the handler give this request back; the last limiter on a route wins.
         // It holds the entries themselves, so a newer window is never touched.

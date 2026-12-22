@@ -27,7 +27,8 @@ const passwordChangeLimit = createApiRateLimit({
 const logoutLimit = createApiRateLimit({ limit: 30, windowMs: 15 * 60 * 1000 });
 
 const captchaStore = captcha.createCaptchaStore();
-// As long as the longest account lock, so a locked-out owner is offered the captcha that gets past it.
+// As long as the longest account lock, so a locked-out owner is usually offered the captcha that gets past it.
+// If the window has run out first, two refused logins bring the captcha back.
 const loginFailures = captcha.createLoginFailureTracker({ windowMs: LOCK_MAX_SECONDS * 1000 });
 const captchaLimit = createApiRateLimit({ limit: 30, windowMs: 60 * 1000 });
 router.get('/captcha', captchaLimit, async (req, res) => {

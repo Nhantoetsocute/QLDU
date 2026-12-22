@@ -155,6 +155,19 @@ test('a rate-limit refund gives back one request once, and never from a newer wi
     assert.equal(call().passed, false, 'an old refund must not touch the new window');
 });
 
+test('requests refused for one email do not use up the IP allowance of other emails', () => {
+    const limiter = createAuthRateLimit({ limit: 3, pairLimit: 1 });
+    const passes = (email) => {
+        let passed = false;
+        limiter({ ip: '10.0.0.1', body: { email } }, { set() {}, status() { return this; }, json() {} }, () => { passed = true; });
+        return passed;
+    };
+    assert.deepEqual([1, 2, 3, 4, 5].map(() => passes('a@example.invalid')), [true, false, false, false, false]);
+    assert.equal(passes('b@example.invalid'), true);
+    assert.equal(passes('c@example.invalid'), true);
+    assert.equal(passes('d@example.invalid'), false, 'the IP limit itself still holds');
+});
+
 test('daily OTP requests are capped per (email, IP), and an unsent mail costs nothing', async (t) => {
     const realNow = Date.now;
     let skew = 0;
