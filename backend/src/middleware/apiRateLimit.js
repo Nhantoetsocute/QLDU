@@ -21,10 +21,8 @@ function createApiRateLimit({
         for (const key of keys) {
             let entry = entries.get(key);
             if (!entry) {
-                if (entries.size >= maxEntries) {
-                    res.set('Retry-After', String(Math.max(1, Math.ceil(windowMs / 1000))));
-                    return res.status(429).json({ error: message });
-                }
+                // Full: evict the oldest entry so a flood cannot lock out new legitimate callers.
+                while (entries.size >= maxEntries) entries.delete(entries.keys().next().value);
                 entry = { count: 0, until: time + windowMs };
                 entries.set(key, entry);
             }

@@ -21,11 +21,31 @@ const DIGITS = [
     'M10 2C2 2 2 16 10 16C18 16 18 2 10 2M10 16C1 16 1 30 10 30C19 30 19 16 10 16',
     'M17 11C14 19 3 19 3 10C3-1 17-1 17 11C17 20 13 28 5 30',
 ];
+// Matched dark palette shared by both digits and noise so simple color/luminance thresholds cannot strip noise.
+const INK_PALETTE = ['#1b1b1b', '#242024', '#1e252b', '#2b1e1e', '#232820'];
+const pickInk = () => INK_PALETTE[randomInt(0, INK_PALETTE.length)];
 
 function renderCaptcha(code) {
-    const digits = [...code].map((digit, i) => `<path d="${DIGITS[digit]}" stroke="#222" stroke-width="3" transform="translate(${14 + i * 28 + randomInt(-3, 4)} ${12 + randomInt(-6, 7)}) rotate(${randomInt(-18, 19)} 10 16)"/>`);
-    const noise = Array.from({ length: 6 }, () => `<path d="M${randomInt(0, 30)} ${randomInt(0, 56)}Q${randomInt(40, 120)} ${randomInt(-20, 76)} ${randomInt(130, 160)} ${randomInt(0, 56)}" stroke="#777" stroke-width="1.2"/>`);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="112" viewBox="0 0 160 56" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="160" height="56" fill="#f4ecd8"/>${digits.join('')}${noise.join('')}</svg>`;
+    const digits = [...code].map((digit, i) => {
+        const tx = 12 + i * 27 + randomInt(-4, 5);
+        const ty = 12 + randomInt(-6, 7);
+        const rot = randomInt(-22, 23);
+        const sx = (randomInt(88, 114) / 100).toFixed(2);
+        const sy = (randomInt(88, 114) / 100).toFixed(2);
+        const skew = randomInt(-12, 13);
+        const width = (randomInt(24, 37) / 10).toFixed(1);
+        return `<path d="${DIGITS[digit]}" stroke="${pickInk()}" stroke-width="${width}" transform="translate(${tx} ${ty}) rotate(${rot} 10 16) skewX(${skew}) scale(${sx} ${sy})"/>`;
+    });
+    const darkNoise = Array.from({ length: 7 }, () =>
+        `<path d="M${randomInt(0, 35)} ${randomInt(0, 56)}Q${randomInt(35, 125)} ${randomInt(-18, 74)} ${randomInt(125, 160)} ${randomInt(0, 56)}" stroke="${pickInk()}" stroke-width="${(randomInt(12, 22) / 10).toFixed(1)}" opacity="0.85"/>`
+    );
+    const cuts = Array.from({ length: 4 }, () =>
+        `<path d="M${randomInt(0, 30)} ${randomInt(4, 52)}Q${randomInt(45, 115)} ${randomInt(-10, 66)} ${randomInt(130, 160)} ${randomInt(4, 52)}" stroke="#f4ecd8" stroke-width="1.3"/>`
+    );
+    const dots = Array.from({ length: 18 }, () =>
+        `<circle cx="${randomInt(4, 156)}" cy="${randomInt(4, 52)}" r="${(randomInt(8, 16) / 10).toFixed(1)}" fill="${pickInk()}" opacity="0.7"/>`
+    );
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="112" viewBox="0 0 160 56" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="160" height="56" fill="#f4ecd8"/>${digits.join('')}${darkNoise.join('')}${cuts.join('')}${dots.join('')}</svg>`;
     return sharp(Buffer.from(svg)).png().toBuffer();
 }
 
@@ -79,10 +99,10 @@ function createLoginFailureTracker({ threshold = 2, windowMs = FAILURE_WINDOW_MS
         },
         // Clears the email; the IP only gets back the attempt that just succeeded.
         succeed(email, ip) {
-            const [emailKey, ipKey] = keys(email, ip);
+            const [emailKey, ipKeyValue] = keys(email, ip);
             entries.delete(emailKey);
-            const entry = entries.get(ipKey);
-            if (entry && --entry.count <= 0) entries.delete(ipKey);
+            const entry = entries.get(ipKeyValue);
+            if (entry && --entry.count <= 0) entries.delete(ipKeyValue);
         },
     };
 }
@@ -101,11 +121,15 @@ const requireCaptcha = (store) => (req, res, next) => {
 };
 
 const loginCaptcha = (store, tracker) => (req, res, next) => {
-    const { email } = req.body; // lowercased by the login schema
-    if (tracker.required(email, req.ip) && !passesCaptcha(store, req, res)) return;
+    const { email, captchaId, captcha } = req.body; // email lowercased by the login schema
+    const required = tracker.required(email, req.ip);
+    if (required && !passesCaptcha(store, req, res)) return;
+    // An unasked-for captcha still counts when right (it gets past an account lock), and is ignored when wrong.
+    const captchaPassed = required || Boolean(captchaId && captcha && store.verify(captchaId, captcha));
     // Counted before the password check so a parallel burst cannot skip the captcha; success refunds it.
     tracker.record(email, req.ip);
     req.loginAttempt = {
+        captchaPassed,
         captchaNeeded: () => tracker.required(email, req.ip),
         succeeded: () => tracker.succeed(email, req.ip),
     };

@@ -60,6 +60,17 @@ test('failure tracker counts per email and IP, expires, and fails closed when fu
     assert.equal(tracker.required('e@x.invalid', '5'), true);
 });
 
+test('login verifies an unasked-for captcha, and does not reject a wrong or missing one', async () => {
+    const store = createCaptchaStore({ generateCode: () => '12345' });
+    for (const [answer, passed] of [['12345', true], ['00000', false], [undefined, false]]) {
+        const { captchaId } = await store.issue();
+        const req = { ip: '1', body: { email: 'a@x.invalid', ...(answer && { captchaId, captcha: answer }) } };
+        let continued = false;
+        captchaModule.loginCaptcha(store, createLoginFailureTracker())(req, {}, () => { continued = true; });
+        assert.deepEqual([continued, req.loginAttempt.captchaPassed], [true, passed]);
+    }
+});
+
 // HTTP wiring: real router, fake database, known captcha code.
 const PASSWORD = 'a correct horse passphrase';
 const fields = createDataFields(require('../src/security/cryptoVault'));

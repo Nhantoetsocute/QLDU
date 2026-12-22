@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  clearAccountLocalData, normalizeProfile, normalizeCart, subscribePrivacyReset,
+  clearAccountLocalData, cleanupThenRevoke, normalizeProfile, normalizeCart, subscribePrivacyReset,
 } = require('../src/services/privacyStorage');
 
 function storageWith(values) {
@@ -52,6 +52,26 @@ test('one failing reset subscriber does not prevent others or disk cleanup', asy
     assert.equal(cleared, true);
     assert.equal(storage.store.size, 0);
   } finally { unsubscribeBad(); unsubscribeGood(); }
+});
+
+test('sign-out cleans local data first and never waits for the server revoke', { timeout: 2000 }, async () => {
+  const order = [];
+  await cleanupThenRevoke(async () => { order.push('cleanup'); }, () => { order.push('revoke'); return new Promise(() => {}); });
+  await new Promise(setImmediate);
+  assert.deepEqual(order, ['cleanup', 'revoke']);
+});
+
+test('sign-out still revokes when local cleanup fails, and keeps that error', async () => {
+  let revoked = false;
+  await assert.rejects(cleanupThenRevoke(async () => { throw new Error('disk'); }, () => { revoked = true; }), /disk/);
+  await new Promise(setImmediate);
+  assert.equal(revoked, true);
+});
+
+test('a failing server revoke causes no unhandled rejection', async () => {
+  // node:test fails the running test on an unhandled rejection.
+  await cleanupThenRevoke(async () => {}, async () => { throw new Error('offline'); });
+  await new Promise(setImmediate);
 });
 
 test('profiles normalize API identity and retain only explicit display fields', () => {

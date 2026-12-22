@@ -3,7 +3,6 @@ import { View, StyleSheet, ActivityIndicator, Alert, SafeAreaView, Text, Touchab
 import { useUserProfile } from '../context/UserProfileContext';
 import { useCart } from '../context/CartContext';
 import { apiUrl } from '../config/api';
-import LoadingIndicator from '../components/LoadingIndicator';
 
 const POLL_MS = 4000;
 const formatVnd = value => `${Number(value || 0).toLocaleString('vi-VN')} đ`;
@@ -20,57 +19,62 @@ const SePayScreen = ({ route, navigation }) => {
     note,
     voucherId,
     cartItems: cartItemsParam,
+    reservationData,
   } = route.params || {};
 
   const { token } = useUserProfile();
   const { clearCart } = useCart();
 
   const [payment, setPayment] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
+  const creatingRef = useRef(false);
+  const createdRef = useRef(false);
   const finished = useRef(false);
 
+  const isReservation = Boolean(reservationData);
   const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
 
-  useEffect(() => {
-    const createPayment = async () => {
-      try {
-        const response = await fetch(apiUrl('/api/sepay/create-payment'), {
-          method: 'POST',
-          headers: authHeaders,
-          body: JSON.stringify({
-            amount,
-            orderInfo,
-            receiverName: receiverName || 'Khách đặt bàn',
-            receiverPhone: receiverPhone || 'N/A',
-            deliveryAddress: deliveryAddress || 'Tại cửa hàng',
-            note,
-            voucherId,
-            cartItems: cartItemsParam,
-            type: route.params?.reservationData ? 'reservation' : 'order',
-          }),
-        });
-        const data = await response.json();
-        if (!response.ok || !Number.isSafeInteger(data?.orderId) || !safeQr(data?.transfer?.qrUrl)) {
-          throw new Error(data?.error || data?.message || 'Không tạo được mã thanh toán SePay');
-        }
-        setPayment(data);
-      } catch (error) {
-        setLoadError('Không thể tạo mã thanh toán SePay. Vui lòng thử lại sau.');
-        Alert.alert('Lỗi thanh toán', error.message || 'Không thể tạo mã thanh toán.', [
-          { text: 'Về Trang Chủ', onPress: () => navigation.navigate('MainTabs', { screen: 'Trang Chủ' }) },
-          { text: 'Quay lại', onPress: () => navigation.goBack() },
-        ]);
-      } finally {
-        setLoading(false);
+  // Never create an order on screen mount; only call create-payment when the user explicitly confirms.
+  const handleCreatePayment = useCallback(async () => {
+    if (creatingRef.current || createdRef.current || payment) return;
+    creatingRef.current = true;
+    setCreating(true);
+    setLoadError('');
+    try {
+      const response = await fetch(apiUrl('/api/sepay/create-payment'), {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          amount,
+          orderInfo,
+          receiverName: receiverName || 'Khách đặt bàn',
+          receiverPhone: receiverPhone || 'N/A',
+          deliveryAddress: deliveryAddress || 'Tại cửa hàng',
+          note,
+          voucherId,
+          cartItems: cartItemsParam,
+          type: isReservation ? 'reservation' : 'order',
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !Number.isSafeInteger(data?.orderId) || !safeQr(data?.transfer?.qrUrl)) {
+        throw new Error(data?.error || data?.message || 'Không tạo được mã thanh toán SePay');
       }
-    };
-    createPayment();
-  }, []);
+      createdRef.current = true;
+      setPayment(data);
+    } catch (error) {
+      const message = error.message || 'Không thể tạo mã thanh toán SePay. Vui lòng thử lại sau.';
+      setLoadError(message);
+      Alert.alert('Lỗi thanh toán', message);
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  }, [amount, orderInfo, receiverName, receiverPhone, deliveryAddress, note, voucherId, cartItemsParam, isReservation, token, payment]);
 
   const onPaid = useCallback(() => {
-    const reservationData = route.params?.reservationData;
     if (reservationData) {
       Alert.alert('Thành công', 'Đặt cọc bàn thành công!', [
         {
@@ -87,7 +91,7 @@ const SePayScreen = ({ route, navigation }) => {
         },
       ]);
     }
-  }, [route.params, navigation, clearCart]);
+  }, [reservationData, navigation, clearCart]);
 
   const checkStatus = useCallback(async (manual = false) => {
     if (!payment || finished.current) return;
@@ -122,7 +126,7 @@ const SePayScreen = ({ route, navigation }) => {
   }, [payment, checkStatus]);
 
   const cancelPayment = () => {
-    Alert.alert('Hủy thanh toán', 'Chỉ hủy khi bạn CHƯA chuyển khoản. Hủy đơn này?', [
+    Alert.alert('Hủy thanh toán', 'Nếu bạn đã chuyển khoản cho đơn này, đừng huỷ. Chỉ hủy khi bạn chưa chuyển khoản. Hủy đơn này?', [
       { text: 'Không' },
       {
         text: 'Hủy đơn',
@@ -145,13 +149,89 @@ const SePayScreen = ({ route, navigation }) => {
     ]);
   };
 
-  if (loading) {
-    return <LoadingIndicator fullScreen label="Đang tạo mã thanh toán..." />;
+  if (!payment) {
+    const items = Array.isArray(cartItemsParam) ? cartItemsParam : [];
+    const totalUnits = items.reduce((sum, item) => sum + Number(item?.quantity || 0), 0);
+    const summaryRows = isReservation
+      ? [
+          ...(reservationData.storeName ? [['Cửa hàng', reservationData.storeName]] : []),
+          ...(reservationData.tableNo != null ? [['Bàn', `Bàn ${reservationData.tableNo}`]] : []),
+          ...(reservationData.timeSlot ? [['Khung giờ', reservationData.timeSlot]] : []),
+          ['Tiền đặt cọc', formatVnd(amount || 100000)],
+        ]
+      : [
+          ...(receiverName ? [['Người nhận', receiverName]] : []),
+          ...(receiverPhone ? [['Số điện thoại', receiverPhone]] : []),
+          ...(deliveryAddress ? [['Địa chỉ', deliveryAddress]] : []),
+          ...(note ? [['Ghi chú', note]] : []),
+          ...(totalUnits > 0 ? [['Tổng số món', `${totalUnits} món`]] : []),
+          ['Tổng thanh toán', formatVnd(amount)],
+        ];
+
+    return (
+      <SafeAreaView style={styles.container}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <Text style={styles.title}>{isReservation ? 'Xác nhận đặt cọc bàn' : 'Xác nhận thanh toán SePay'}</Text>
+
+          {!isReservation && items.length > 0 && (
+            <View style={styles.card}>
+              {items.map((item, idx) => (
+                <View key={String(item.productId || item.id || idx)} style={styles.row}>
+                  <Text style={styles.label} numberOfLines={1}>
+                    {item.name || `Món #${item.productId || item.id}`} (x{item.quantity})
+                  </Text>
+                  <Text style={styles.value}>{formatVnd(Number(item.price || 0) * Number(item.quantity || 0))}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+
+          <View style={styles.card}>
+            {summaryRows.map(([label, value]) => (
+              <View key={label} style={styles.row}>
+                <Text style={styles.label}>{label}</Text>
+                <Text style={[styles.value, (label === 'Tổng thanh toán' || label === 'Tiền đặt cọc') && styles.code]}>
+                  {value}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          <Text style={styles.hint}>
+            Đơn hàng và mã QR chuyển khoản chỉ được tạo sau khi bạn bấm nút bên dưới.
+          </Text>
+
+          {loadError ? <Text style={styles.errorInline}>{loadError}</Text> : null}
+
+          <TouchableOpacity
+            style={[styles.button, creating && styles.buttonDisabled]}
+            disabled={creating}
+            onPress={handleCreatePayment}
+            accessibilityLabel="Tạo mã thanh toán"
+            accessibilityState={{ busy: creating, disabled: creating }}
+          >
+            {creating ? (
+              <ActivityIndicator color="#1A1A1A" />
+            ) : (
+              <Text style={styles.buttonText}>Tạo mã thanh toán</Text>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.button, styles.secondary, creating && styles.buttonDisabled]}
+            disabled={creating}
+            onPress={() => navigation.goBack()}
+          >
+            <Text style={[styles.buttonText, styles.secondaryText]}>Quay lại</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    );
   }
 
   const transfer = payment?.transfer;
   const qrUrl = safeQr(transfer?.qrUrl);
-  if (!payment || !qrUrl) {
+  if (!qrUrl) {
     return (
       <SafeAreaView style={styles.center}>
         <Text style={styles.errorText}>{loadError || 'Không thể tạo mã thanh toán SePay.'}</Text>
@@ -215,14 +295,17 @@ const styles = StyleSheet.create({
   qr: { width: '100%', aspectRatio: 1, backgroundColor: '#FFF', borderRadius: 12 },
   card: { backgroundColor: '#1A1A1A', borderRadius: 12, padding: 14, marginTop: 16 },
   row: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
-  label: { color: '#999', fontSize: 14 },
+  label: { color: '#999', fontSize: 14, flexShrink: 1 },
   value: { color: '#FFF', fontSize: 14, fontWeight: '600', flexShrink: 1, textAlign: 'right', marginLeft: 12 },
   code: { color: '#D4AF37', letterSpacing: 0.5 },
+  hint: { color: '#AAA', fontSize: 13, textAlign: 'center', marginTop: 14, marginBottom: 4 },
   warning: { color: '#F5C26B', fontSize: 13, textAlign: 'center', marginTop: 12 },
+  errorInline: { color: '#FF6B6B', fontSize: 13, textAlign: 'center', marginTop: 10 },
   waiting: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginVertical: 16 },
   waitingText: { color: '#CCC', marginLeft: 8, fontSize: 13 },
   errorText: { color: '#FFF', textAlign: 'center', marginBottom: 16, fontSize: 15, paddingHorizontal: 20 },
-  button: { backgroundColor: '#D4AF37', paddingVertical: 14, borderRadius: 10, alignItems: 'center', marginTop: 8 },
+  button: { backgroundColor: '#D4AF37', paddingVertical: 14, borderRadius: 10, alignItems: 'center', marginTop: 12 },
+  buttonDisabled: { opacity: 0.65 },
   buttonText: { color: '#1A1A1A', fontWeight: '700' },
   secondary: { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#D4AF37' },
   secondaryText: { color: '#D4AF37' },

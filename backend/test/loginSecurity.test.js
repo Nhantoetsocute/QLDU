@@ -25,7 +25,7 @@ function userFixture(patch={}) {
         LoginLockDurationSeconds:0,...patch,
     };
 }
-function loginFixture(patch={}) {
+function loginFixture(patch={},duringCompare=()=>{}) {
     let time=Date.UTC(2026,10,8,0,0,0);
     const user=userFixture(patch);
     let queue=Promise.resolve();
@@ -63,7 +63,7 @@ function loginFixture(patch={}) {
         };
     }};
     const service=createLoginService({
-        pool,vault,dummyHash:'dummy',comparePassword:async(candidate,hash)=>candidate===hash,
+        pool,vault,dummyHash:'dummy',comparePassword:async(candidate,hash)=>{duringCompare(user);return candidate===hash.split(':')[0];},
         hashPassword:async()=> 'upgraded',needsRehash:()=>false,now:()=>time,
     });
     return {user,calls,service,advance:ms=>{time+=ms;},time:()=>time};
@@ -93,6 +93,41 @@ test('fourth consecutive failure locks for 30 seconds; even the correct password
     assert.equal(f.user.LoginLockDurationSeconds,0);
 });
 
+test('a solved captcha gets the right password past an active lock and clears it',async()=>{
+    const f=loginFixture();
+    for(let i=0;i<4;i++) await f.service.authenticate('login@example.invalid','wrong');
+    assert.equal((await f.service.authenticate('login@example.invalid','correct')).ok,false);
+    assert.equal((await f.service.authenticate('login@example.invalid','correct',{captchaPassed:true})).ok,true);
+    assert.equal(f.user.FailedLoginAttempts,0);
+    assert.equal(f.user.LockedUntil,null);
+});
+
+test('a wrong password with a captcha during a lock is counted and extends it, past the failure window too',async()=>{
+    const start=Date.UTC(2026,10,8,0,0,0);
+    // 17-minute lock, so it is still running 15 minutes after the last failure.
+    const f=loginFixture({FailedLoginAttempts:12,LoginLockDurationSeconds:1020,
+        LastFailedLoginAt:new Date(start-FAILURE_WINDOW_MS),LockedUntil:new Date(start+120_000)});
+    const result=await f.service.authenticate('login@example.invalid','wrong',{captchaPassed:true});
+    assert.equal(result.locked,true);
+    assert.equal(f.user.FailedLoginAttempts,13);
+    assert.equal(f.user.LockedUntil.getTime(),start+1650*1000);
+});
+
+test('the account is re-checked after bcrypt: changed password, deactivation or a new lock refuses the login',async()=>{
+    for(const change of [{PasswordHash:'changed'},{IsActive:0},{LockedUntil:new Date(Date.UTC(2026,10,9))}]) {
+        const f=loginFixture({},user=>Object.assign(user,change));
+        assert.equal((await f.service.authenticate('login@example.invalid','correct')).ok,false,JSON.stringify(change));
+        assert.equal(f.calls.some(call=>call.sql.startsWith('UPDATE Users SET PasswordHash')),false);
+    }
+});
+
+test('a login that loses the race with a hash upgrade of the same password still succeeds',async()=>{
+    let raced=false;
+    const f=loginFixture({},user=>{if(!raced){raced=true;user.PasswordHash='correct:upgraded';}});
+    assert.equal((await f.service.authenticate('login@example.invalid','correct')).ok,true);
+    assert.equal(f.user.PasswordHash,'correct:upgraded');
+});
+
 test('lock duration follows Fibonacci steps of 30 seconds up to one hour, and success clears it',async()=>{
     const f=loginFixture();
     for(let i=0;i<3;i++) await f.service.authenticate('login@example.invalid','wrong');
@@ -119,22 +154,34 @@ test('slow guessing spaced 31 seconds apart still locks on the fourth failure',a
     assert.equal(f.user.LockedUntil.getTime(),f.time()+30_000);
 });
 
-test('failure counter resets after 15 minutes without a new failure, but not once an account was locked',async()=>{
+test('failure counter resets after 15 minutes before lock, and decays after lock expiry instead of sticking forever',async()=>{
     const f=loginFixture();
     await f.service.authenticate('login@example.invalid','wrong');
     await f.service.authenticate('login@example.invalid','wrong');
     f.advance(FAILURE_WINDOW_MS);
     await f.service.authenticate('login@example.invalid','wrong');
     assert.equal(f.user.FailedLoginAttempts,1);
+    // Trigger 4th failure -> locked for 30s.
     for(let i=0;i<3;i++) await f.service.authenticate('login@example.invalid','wrong');
-    f.advance(24*60*60*1000);
+    assert.equal(f.user.FailedLoginAttempts,4);
+    // 30s lock expires + 30 min quiet (2 decay steps) -> prior 4 decays to 2, next failure is 3 (no lock).
+    f.advance(LOCK_STEP_SECONDS*1000 + 2*FAILURE_WINDOW_MS);
+    const afterDecay=await f.service.authenticate('login@example.invalid','wrong');
+    assert.equal(afterDecay.locked,false);
+    assert.equal(f.user.FailedLoginAttempts,3);
+    assert.equal(f.user.LockedUntil,null);
+    // Trigger lock again, then wait 24h -> resets fully so next failure is 1.
     await f.service.authenticate('login@example.invalid','wrong');
-    assert.equal(f.user.FailedLoginAttempts,5);
-    assert.ok(f.user.LockedUntil.getTime()>f.time());
+    assert.equal(f.user.FailedLoginAttempts,4);
+    f.advance(24*60*60*1000 + LOCK_STEP_SECONDS*1000);
+    const afterDay=await f.service.authenticate('login@example.invalid','wrong');
+    assert.equal(afterDay.locked,false);
+    assert.equal(f.user.FailedLoginAttempts,1);
+    assert.equal(f.user.LockedUntil,null);
 });
 
 test('the stored failure count stays within the SMALLINT column',async()=>{
-    const f=loginFixture({FailedLoginAttempts:65535,LockedUntil:new Date(0)});
+    const f=loginFixture({FailedLoginAttempts:65535,LockedUntil:new Date(Date.UTC(2026,10,8,0,0,0)-1000)});
     await f.service.authenticate('login@example.invalid','wrong');
     assert.ok(f.user.FailedLoginAttempts<=65535);
     assert.equal(f.user.LoginLockDurationSeconds,LOCK_MAX_SECONDS);

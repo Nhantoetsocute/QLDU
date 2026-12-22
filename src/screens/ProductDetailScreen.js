@@ -24,6 +24,7 @@ import { useCart } from '../context/CartContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import { apiUrl } from '../config/api';
 import { checkVoucher } from '../services/voucherService';
+import { requiresPrepayment, prepaymentNotice } from '../services/orderRules';
 
 const { width, height } = Dimensions.get('window');
 
@@ -97,8 +98,13 @@ const ProductDetailScreen = ({ route, navigation }) => {
   const viewportHeightRef = useRef(height);
   const contentHeightRef = useRef(height);
 
+  const mustPrepay = requiresPrepayment(quantity);
+
   // A discount computed for another quantity is no longer what the server will charge.
   useEffect(() => { setAppliedVoucher(null); }, [quantity]);
+  useEffect(() => {
+    if (mustPrepay && paymentMethod !== 'sepay') setPaymentMethod('sepay');
+  }, [mustPrepay, paymentMethod]);
 
   const showMessage = (title, message) => {
     if (Platform.OS === 'web') window.alert(`${title}\n${message}`);
@@ -203,7 +209,7 @@ const ProductDetailScreen = ({ route, navigation }) => {
   const handleBuyNow = () => {
     if (orderingRef.current) return;
     setCheckoutMode('buy');
-    setPaymentMethod('cod');
+    setPaymentMethod(requiresPrepayment(quantity) ? 'sepay' : 'cod');
     setVoucherModalVisible(true);
   };
 
@@ -232,7 +238,8 @@ const ProductDetailScreen = ({ route, navigation }) => {
     }
 
     const invoice = calculateInvoice();
-    const paymentLabel = paymentMethod === 'sepay' ? 'Thanh toán bằng SePay' : 'Thanh toán khi nhận hàng';
+    const effectivePayment = mustPrepay ? 'sepay' : paymentMethod;
+    const paymentLabel = effectivePayment === 'sepay' ? 'Thanh toán bằng SePay' : 'Thanh toán khi nhận hàng';
     const invoiceText = `Tạm tính: ${invoice.subtotal.toLocaleString('vi-VN')} đ\nGiảm giá voucher: -${invoice.discountAmount.toLocaleString('vi-VN')} đ\nPhí ship: ${invoice.baseShippingFee.toLocaleString('vi-VN')} đ\nTổng thanh toán: ${invoice.finalTotal.toLocaleString('vi-VN')} đ`;
 
     const proceedWithCheckout = async () => {
@@ -256,7 +263,7 @@ const ProductDetailScreen = ({ route, navigation }) => {
       }
 
       // TẠO ĐƠN HÀNG QUA API (COD)
-      if (paymentMethod === 'sepay') {
+      if (effectivePayment === 'sepay') {
         setVoucherModalVisible(false);
         navigation.push('SePayScreen', {
           amount: invoice.finalTotal,
@@ -430,6 +437,11 @@ const ProductDetailScreen = ({ route, navigation }) => {
               </TouchableOpacity>
             </View>
           </View>
+          {mustPrepay ? (
+            <Text style={[styles.addressHint, { color: accent, marginTop: 10 }]}>
+              {prepaymentNotice(quantity)}
+            </Text>
+          ) : null}
 
           <View style={styles.reviewSection}>
             <Text style={[styles.sectionTitle, { color: accent }]}>Đánh giá từ khách hàng</Text>
@@ -606,10 +618,22 @@ const ProductDetailScreen = ({ route, navigation }) => {
                 </View>
 
                 <Text style={[styles.voucherGroupTitle, { color: accent }]}>Hình thức thanh toán</Text>
+                {mustPrepay ? (
+                  <Text style={[styles.addressHint, { color: accent }]}>
+                    {prepaymentNotice(quantity)}
+                  </Text>
+                ) : null}
                 <View style={styles.paymentMethodRow}>
                   <TouchableOpacity
-                    style={[styles.paymentMethodBtn, { borderColor: ui.border, backgroundColor: ui.card }, paymentMethod === 'cod' && [styles.paymentMethodBtnActive, { borderColor: accent, backgroundColor: isDarkMode ? 'rgba(212,175,55,0.12)' : 'rgba(212,175,55,0.2)' }]]}
-                    onPress={() => setPaymentMethod('cod')}
+                    style={[
+                      styles.paymentMethodBtn,
+                      { borderColor: ui.border, backgroundColor: ui.card },
+                      mustPrepay && { opacity: 0.45 },
+                      paymentMethod === 'cod' && [styles.paymentMethodBtnActive, { borderColor: accent, backgroundColor: isDarkMode ? 'rgba(212,175,55,0.12)' : 'rgba(212,175,55,0.2)' }],
+                    ]}
+                    disabled={mustPrepay}
+                    onPress={() => { if (!mustPrepay) setPaymentMethod('cod'); }}
+                    accessibilityState={{ disabled: mustPrepay, selected: paymentMethod === 'cod' }}
                   >
                     <Text style={[styles.paymentMethodText, { color: ui.subText }, paymentMethod === 'cod' && [styles.paymentMethodTextActive, { color: accent }]]}>
                       Thanh toán khi nhận hàng
@@ -618,6 +642,7 @@ const ProductDetailScreen = ({ route, navigation }) => {
                   <TouchableOpacity
                     style={[styles.paymentMethodBtn, { borderColor: ui.border, backgroundColor: ui.card }, paymentMethod === 'sepay' && [styles.paymentMethodBtnActive, { borderColor: accent, backgroundColor: isDarkMode ? 'rgba(212,175,55,0.12)' : 'rgba(212,175,55,0.2)' }]]}
                     onPress={() => setPaymentMethod('sepay')}
+                    accessibilityState={{ selected: paymentMethod === 'sepay' }}
                   >
                     <Text style={[styles.paymentMethodText, { color: ui.subText }, paymentMethod === 'sepay' && [styles.paymentMethodTextActive, { color: accent }]]}>
                       SePay

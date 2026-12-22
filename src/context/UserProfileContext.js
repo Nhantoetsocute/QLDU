@@ -2,7 +2,7 @@ import React, { createContext, useContext, useMemo, useState, useEffect, useCall
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { tokenStorage } from '../services/tokenStorage';
 import { apiUrl } from '../config/api';
-import { LEGACY_PROFILE_KEYS, clearAccountLocalData, normalizeProfile } from '../services/privacyStorage';
+import { LEGACY_PROFILE_KEYS, clearAccountLocalData, cleanupThenRevoke, normalizeProfile } from '../services/privacyStorage';
 
 const UserProfileContext = createContext(null);
 
@@ -87,17 +87,33 @@ export const UserProfileProvider = ({ children }) => {
   }, [clearIdentity, runTokenTask]);
 
   const logoutContext = useCallback(async () => {
+    const currentToken = token || await tokenStorage.get().catch(() => null);
     ++sessionEpoch.current;
     clearIdentity();
     setIsLoading(false);
-    const results = await Promise.allSettled([
-      runTokenTask(() => tokenStorage.remove()),
-      clearAccountLocalData(AsyncStorage),
-    ]);
-    if (results.some((result) => result.status === 'rejected')) {
-      throw new Error('Chưa thể xóa hết dữ liệu trên thiết bị. Vui lòng thử đăng xuất lại.');
-    }
-  }, [clearIdentity, runTokenTask]);
+    await cleanupThenRevoke(async () => {
+      const results = await Promise.allSettled([
+        runTokenTask(() => tokenStorage.remove()),
+        clearAccountLocalData(AsyncStorage),
+      ]);
+      if (results.some((result) => result.status === 'rejected')) {
+        throw new Error('Chưa thể xóa hết dữ liệu trên thiết bị. Vui lòng thử đăng xuất lại.');
+      }
+    }, () => {
+      if (!currentToken) return undefined;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      return fetch(apiUrl('/api/auth/logout'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${currentToken}`,
+        },
+        body: '{}',
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout));
+    });
+  }, [token, clearIdentity, runTokenTask]);
 
   const updateProfile = useCallback((nextProfile) => {
     setProfile((previous) => previous ? normalizeProfile({ ...previous, ...nextProfile }) : null);
