@@ -19,10 +19,10 @@ async function applyLoginSecurityMigration(connection) {
 
 async function main() {
     const mysql=require('mysql2/promise');
-    const {databaseTlsOptions}=require('../src/security/transport');
+    const {databaseConnectionSecurity}=require('../src/security/transport');
     const connection=await mysql.createConnection({
         host:process.env.DB_HOST,user:process.env.DB_USER,password:process.env.DB_PASSWORD,database:process.env.DB_NAME,
-        ssl:databaseTlsOptions(),connectTimeout:5000,
+        ...databaseConnectionSecurity(),connectTimeout:5000,
     });
     try { await applyLoginSecurityMigration(connection); }
     finally { await connection.end(); }
