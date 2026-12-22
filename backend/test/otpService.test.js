@@ -8,7 +8,10 @@ function fixture() {
     let queue=Promise.resolve();
     const pool={execute:async(sql,args)=>{
         calls.push({sql,args});
-        if(sql.startsWith('UPDATE Users SET OTPHash = NULL') && args[1]===user.OTPHash) {user.OTPHash=null;user.OTPExpiry=null;user.OTPAttempts=0;}
+        if(sql.startsWith('UPDATE Users SET OTPHash = NULL') && args[1]===user.OTPHash) {
+            user.OTPHash=null;user.OTPExpiry=null;user.OTPAttempts=0;
+        }
+        if(sql.startsWith('UPDATE Users SET OTPIssueCount = OTPIssueCount - 1') && +args[1]===+user.OTPIssueWindowStart) user.OTPIssueCount--;
         return [{affectedRows:1}];
     },getConnection:async()=>{
         let unlock;
@@ -18,7 +21,7 @@ function fixture() {
             execute:async(sql,args)=>{
                 calls.push({sql,args});
                 if(sql.startsWith('SELECT UserId')) return [[{...user}]];
-                if(sql.startsWith('UPDATE Users SET OTPCode = NULL')) {user.OTPHash=args[0];user.OTPExpiry=args[1];user.OTPAttempts=0;}
+                if(sql.startsWith('UPDATE Users SET OTPCode = NULL')) {user.OTPHash=args[0];user.OTPExpiry=args[1];user.OTPAttempts=0;user.OTPIssueCount=args[2];user.OTPIssueWindowStart=args[3];}
                 else if(sql.startsWith('UPDATE Users SET OTPAttempts')) {user.OTPAttempts=args[0];if(args[0]>=5){user.OTPHash=null;user.OTPExpiry=null;}}
                 else if(sql.startsWith('UPDATE Users SET PasswordHash')) {user.PasswordHash=args[0];user.OTPHash=null;user.OTPExpiry=null;user.OTPAttempts=0;user.FailedLoginAttempts=0;user.LockedUntil=null;}
                 return [{affectedRows:1}];
@@ -62,5 +65,9 @@ test('email-send failure invalidates only the challenge it issued, not a newer o
     const f=fixture(),s=f.service(),old=await s.issue('user@example.invalid');
     f.user.OTPHash='a'.repeat(64);
     await s.revokeIssued(old);assert.equal(f.user.OTPHash,'a'.repeat(64));
-    const query=f.calls.at(-1);assert.match(query.sql,/WHERE UserId = \? AND OTPHash = \?/);
+    assert.ok(f.calls.some(c=>/OTPHash = NULL.*WHERE UserId = \? AND OTPHash = \?/.test(c.sql)));
+    assert.equal(f.user.OTPIssueCount,0,'an unsent code is given back even when a newer one replaced it');
+    const next=await s.issue('user@example.invalid');assert.equal(f.user.OTPIssueCount,1);
+    f.user.OTPIssueWindowStart=new Date(0);
+    await s.revokeIssued(next);assert.equal(f.user.OTPIssueCount,1,'a newer window is not touched');
 });

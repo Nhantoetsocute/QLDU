@@ -86,7 +86,7 @@ exports.login = async (req, res) => {
     }
 
     try {
-        const result = await loginService.authenticate(email,password);
+        const result = await loginService.authenticate(email,password,{captchaPassed:req.loginAttempt?.captchaPassed});
         if (!result.ok) return res.status(401).json({
             error:'Thông tin đăng nhập không hợp lệ hoặc có thể đang bị giới hạn. Hãy thử lại sau hoặc khôi phục mật khẩu.',
             code:'INVALID_CREDENTIALS',
@@ -174,15 +174,17 @@ exports.forgotPassword = async (req,res,next) => {
         // Respond immediately before SMTP I/O so response timing does not distinguish existing accounts.
         res.json(recoveryMessage);
         if (challenge) {
+            // A mail that never left must not cost a daily request, neither the account's nor this requester's.
+            const giveBack = () => { req.refundRateLimit?.(); return otpService.revokeIssued(challenge); };
             Promise.resolve()
                 .then(() => emailService.sendOTP(req.body.email,challenge.otpCode))
-                .then(sent => sent ? null : otpService.revokeIssued(challenge))
+                .then(sent => sent ? null : giveBack())
                 .catch(error => {
                     console.error('ForgotPassword email dispatch failed:', error?.code || 'EMAIL_FAILED');
-                    return otpService.revokeIssued(challenge).catch(() => {});
+                    return giveBack().catch(() => {});
                 });
         }
-    } catch(error) { next(error); }
+    } catch(error) { req.refundRateLimit?.(); next(error); }
 };
 exports.verifyOTP = async (req,res,next) => {
     try {

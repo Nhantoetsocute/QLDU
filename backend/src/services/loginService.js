@@ -47,7 +47,8 @@ function createLoginService({
     const dataFields = createDataFields(vault);
     const unknownAccountHash = dummyHash || bcrypt.hashSync(require('node:crypto').randomBytes(32).toString('hex'), passwordHashRounds());
 
-    async function authenticate(email, password) {
+    // A solved captcha gets past the lock, so failures from another IP cannot shut the owner out.
+    async function authenticate(email, password, { captchaPassed = false, retried = false } = {}) {
         const emailLookup = vault.blindIndex(email.trim().toLowerCase(), 'Users.Email');
 
         // Phase 1: short transaction to inspect account state & lock status, releasing the DB connection before bcrypt.
@@ -59,7 +60,7 @@ function createLoginService({
             const [clockRows] = await connection.execute('SELECT NOW(3) AS LoginNow');
             const currentTime = asDate(clockRows[0]?.LoginNow)?.getTime() ?? now();
             const lockedUntil = asDate(user.LockedUntil)?.getTime();
-            if (lockedUntil !== undefined && lockedUntil !== null && lockedUntil > currentTime) {
+            if (!captchaPassed && lockedUntil !== undefined && lockedUntil !== null && lockedUntil > currentTime) {
                 return { eligible: false };
             }
             return { eligible: true, passwordHash: user.PasswordHash };
@@ -77,19 +78,17 @@ function createLoginService({
             : snapshot.passwordHash;
 
         // Phase 3: short transaction to re-lock row, re-verify state, and persist failure or success atomically.
-        return transaction(pool, async connection => {
+        const result = await transaction(pool, async connection => {
             const [rows] = await connection.execute(SELECT_USER_FOR_LOGIN, [emailLookup]);
             const user = rows[0];
-            if (!user || Number(user.IsActive) !== 1 || user.PasswordHash !== snapshot.passwordHash) {
-                return { ok: false };
-            }
+            if (!user || Number(user.IsActive) !== 1) return { ok: false };
+            if (user.PasswordHash !== snapshot.passwordHash) return { ok: false, hashChanged: true };
 
             const [clockRows] = await connection.execute('SELECT NOW(3) AS LoginNow');
             const currentTime = asDate(clockRows[0]?.LoginNow)?.getTime() ?? now();
             const lockedUntil = asDate(user.LockedUntil)?.getTime();
-            if (lockedUntil !== undefined && lockedUntil !== null && lockedUntil > currentTime) {
-                return { ok: false };
-            }
+            const lockActive = lockedUntil !== undefined && lockedUntil !== null && lockedUntil > currentTime;
+            if (!captchaPassed && lockActive) return { ok: false };
 
             if (!matches) {
                 const lastFailedAt = asDate(user.LastFailedLoginAt)?.getTime();
@@ -104,7 +103,7 @@ function createLoginService({
                     const quietAfterLockMs = Math.max(0, currentTime - lockedUntil);
                     const decaySteps = Math.floor(quietAfterLockMs / FAILURE_WINDOW_MS);
                     priorAttempts = quietAfterLockMs >= LOCK_RESET_WINDOW_MS ? 0 : Math.max(0, priorAttempts - decaySteps);
-                } else if (expiredWindow) {
+                } else if (expiredWindow && !lockActive) {
                     priorAttempts = 0;
                 }
 
@@ -132,6 +131,9 @@ function createLoginService({
             const profile = dataFields.revealRow('Users', { ...user, PasswordHash: upgradedHash });
             return { ok: true, user: profile };
         });
+        // A parallel login may have just upgraded the same password's hash: check once against the new one.
+        if (result.hashChanged && matches && !retried) return authenticate(email, password, { captchaPassed, retried: true });
+        return result;
     }
     return { authenticate };
 }

@@ -25,7 +25,7 @@ function userFixture(patch={}) {
         LoginLockDurationSeconds:0,...patch,
     };
 }
-function loginFixture(patch={}) {
+function loginFixture(patch={},duringCompare=()=>{}) {
     let time=Date.UTC(2026,10,8,0,0,0);
     const user=userFixture(patch);
     let queue=Promise.resolve();
@@ -63,7 +63,7 @@ function loginFixture(patch={}) {
         };
     }};
     const service=createLoginService({
-        pool,vault,dummyHash:'dummy',comparePassword:async(candidate,hash)=>candidate===hash,
+        pool,vault,dummyHash:'dummy',comparePassword:async(candidate,hash)=>{duringCompare(user);return candidate===hash.split(':')[0];},
         hashPassword:async()=> 'upgraded',needsRehash:()=>false,now:()=>time,
     });
     return {user,calls,service,advance:ms=>{time+=ms;},time:()=>time};
@@ -91,6 +91,41 @@ test('fourth consecutive failure locks for 30 seconds; even the correct password
     assert.equal(f.user.FailedLoginAttempts,0);
     assert.equal(f.user.LockedUntil,null);
     assert.equal(f.user.LoginLockDurationSeconds,0);
+});
+
+test('a solved captcha gets the right password past an active lock and clears it',async()=>{
+    const f=loginFixture();
+    for(let i=0;i<4;i++) await f.service.authenticate('login@example.invalid','wrong');
+    assert.equal((await f.service.authenticate('login@example.invalid','correct')).ok,false);
+    assert.equal((await f.service.authenticate('login@example.invalid','correct',{captchaPassed:true})).ok,true);
+    assert.equal(f.user.FailedLoginAttempts,0);
+    assert.equal(f.user.LockedUntil,null);
+});
+
+test('a wrong password with a captcha during a lock is counted and extends it, past the failure window too',async()=>{
+    const start=Date.UTC(2026,10,8,0,0,0);
+    // 17-minute lock, so it is still running 15 minutes after the last failure.
+    const f=loginFixture({FailedLoginAttempts:12,LoginLockDurationSeconds:1020,
+        LastFailedLoginAt:new Date(start-FAILURE_WINDOW_MS),LockedUntil:new Date(start+120_000)});
+    const result=await f.service.authenticate('login@example.invalid','wrong',{captchaPassed:true});
+    assert.equal(result.locked,true);
+    assert.equal(f.user.FailedLoginAttempts,13);
+    assert.equal(f.user.LockedUntil.getTime(),start+1650*1000);
+});
+
+test('the account is re-checked after bcrypt: changed password, deactivation or a new lock refuses the login',async()=>{
+    for(const change of [{PasswordHash:'changed'},{IsActive:0},{LockedUntil:new Date(Date.UTC(2026,10,9))}]) {
+        const f=loginFixture({},user=>Object.assign(user,change));
+        assert.equal((await f.service.authenticate('login@example.invalid','correct')).ok,false,JSON.stringify(change));
+        assert.equal(f.calls.some(call=>call.sql.startsWith('UPDATE Users SET PasswordHash')),false);
+    }
+});
+
+test('a login that loses the race with a hash upgrade of the same password still succeeds',async()=>{
+    let raced=false;
+    const f=loginFixture({},user=>{if(!raced){raced=true;user.PasswordHash='correct:upgraded';}});
+    assert.equal((await f.service.authenticate('login@example.invalid','correct')).ok,true);
+    assert.equal(f.user.PasswordHash,'correct:upgraded');
 });
 
 test('lock duration follows Fibonacci steps of 30 seconds up to one hour, and success clears it',async()=>{

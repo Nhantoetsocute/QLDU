@@ -11,7 +11,6 @@ const createAuthRateLimit = require('../src/middleware/authRateLimit');
 const { createApiRateLimit } = require('../src/middleware/apiRateLimit');
 const { createChatRateLimit } = require('../src/middleware/chatRateLimit');
 const { createAuthMiddleware } = require('../src/middleware/authMiddleware');
-const { createTurnstileVerifier } = require('../src/middleware/captcha');
 const { createLoginService } = require('../src/services/loginService');
 const { createPasswordChangeService } = require('../src/services/passwordChangeService');
 const { createOtpService, MAX_DAILY_ISSUES, ISSUE_WINDOW_MS } = require('../src/services/otpService');
@@ -27,31 +26,17 @@ const vault = createVault({
 });
 const fields = createDataFields(vault);
 
-test('auth rate limit isolates (email, IP) pairs across IPs and separates login from password recovery', async (t) => {
-    const email = 'victim@example.invalid';
-    const userClear = { UserId: 42, UserCode: 'USR00000042', UserName: 'Victim', Email: email, PasswordHash: bcrypt.hashSync('correct long passphrase', 10), Phone: null, AvatarUrl: null, IsActive: 1 };
-    const storedUser = { ...fields.protectRow('Users', userClear, { allowPlaintext: true }), EmailLookup: fields.userLookups(userClear).EmailLookup, IsActive: 1, TokenVersion: 0 };
-
-    const dbPath = require.resolve('../src/config/db');
+// Real auth router over fake modules, with a known captcha code.
+async function authServer(t, fakes) {
     const authRoutesPath = require.resolve('../src/routes/authRoutes');
-    const authCtrlPath = require.resolve('../src/controllers/authController');
     const captchaPath = require.resolve('../src/middleware/captcha');
-    const prevCache = new Map([dbPath, authRoutesPath, authCtrlPath, captchaPath].map(p => [p, require.cache[p]]));
-
-    const fakeConn = {
-        beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release() {},
-        execute: async (sql, args) => {
-            if (sql.startsWith('SELECT UserId, UserCode')) return [args[0] === storedUser.EmailLookup ? [{ ...storedUser }] : [], []];
-            if (sql.startsWith('SELECT UserId, IsActive, OTPIssueCount')) return [[], []];
-            if (sql.startsWith('SELECT UserId, IsActive, OTPHash')) return [[], []];
-            if (sql.startsWith('SELECT NOW(3)')) return [[{ LoginNow: new Date() }], []];
-            if (sql.startsWith('UPDATE')) return [{ affectedRows: 1 }, []];
-            return [[], []];
-        },
-    };
-    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { getConnection: async () => fakeConn, execute: fakeConn.execute } };
-    delete require.cache[authRoutesPath];
-    delete require.cache[authCtrlPath];
+    const paths = [authRoutesPath, require.resolve('../src/controllers/authController'), captchaPath, ...Object.keys(fakes).map(p => require.resolve(p))];
+    const prevCache = new Map(paths.map(p => [p, require.cache[p]]));
+    for (const p of paths) if (p !== captchaPath) delete require.cache[p];
+    for (const [name, exports] of Object.entries(fakes)) {
+        const p = require.resolve(name);
+        require.cache[p] = { id: p, filename: p, loaded: true, exports };
+    }
     const captchaMod = require('../src/middleware/captcha');
     const origCreateStore = captchaMod.createCaptchaStore;
     captchaMod.createCaptchaStore = (opts) => origCreateStore({ ...opts, generateCode: () => '54321' });
@@ -79,13 +64,46 @@ test('auth rate limit isolates (email, IP) pairs across IPs and separates login 
             headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip },
             body: JSON.stringify(body),
         });
-        return { status: r.status, body: await r.json() };
+        return { status: r.status, retryAfter: Number(r.headers.get('retry-after')), body: await r.json() };
     };
     const solve = async (ip) => {
         const r = await fetch(base + '/captcha', { headers: { 'X-Forwarded-For': ip } });
         const data = await r.json();
         return { captchaId: data.captchaId, captcha: '54321' };
     };
+    return { post, solve };
+}
+
+test('auth rate limit isolates (email, IP) pairs across IPs and separates login from password recovery', async (t) => {
+    const email = 'victim@example.invalid';
+    const userClear = { UserId: 42, UserCode: 'USR00000042', UserName: 'Victim', Email: email, PasswordHash: bcrypt.hashSync('correct long passphrase', 10), Phone: null, AvatarUrl: null, IsActive: 1 };
+    const routerFields = createDataFields(require('../src/security/cryptoVault')); // the router's vault, not this file's
+    const storedUser = { ...routerFields.protectRow('Users', userClear, { allowPlaintext: true }), EmailLookup: routerFields.userLookups(userClear).EmailLookup, IsActive: 1, TokenVersion: 0 };
+
+    const fakeConn = {
+        beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release() {},
+        execute: async (sql, args) => {
+            if (sql.startsWith('SELECT UserId, UserCode')) return [args[0] === storedUser.EmailLookup ? [{ ...storedUser }] : [], []];
+            if (sql.startsWith('SELECT UserId, IsActive, OTPIssueCount')) return [[], []];
+            if (sql.startsWith('SELECT UserId, IsActive, OTPHash')) return [[], []];
+            if (sql.startsWith('SELECT NOW(3)')) return [[{ LoginNow: new Date() }], []];
+            if (sql.startsWith('UPDATE Users SET FailedLoginAttempts')) {
+                Object.assign(storedUser, { FailedLoginAttempts: args[0], LastFailedLoginAt: new Date(), LockedUntil: args[2] ? new Date(Date.now() + args[3] * 1000) : null });
+            }
+            if (sql.startsWith('UPDATE Users SET PasswordHash')) {
+                Object.assign(storedUser, { PasswordHash: args[0], FailedLoginAttempts: 0, LastFailedLoginAt: null, LockedUntil: null });
+            }
+            if (sql.startsWith('UPDATE')) return [{ affectedRows: 1 }, []];
+            return [[], []];
+        },
+    };
+    const { post, solve } = await authServer(t, { '../src/config/db': { getConnection: async () => fakeConn, execute: fakeConn.execute } });
+
+    // Attacker on IP A locks the victim's account.
+    for (let i = 0; i < 4; i++) {
+        assert.equal((await post('/login', { email, password: 'wrong', ...await solve('10.9.0.1') }, '10.9.0.1')).status, 401);
+    }
+    assert.ok(storedUser.LockedUntil > new Date(), 'the account must really be locked');
 
     // Attacker on IP A sends 20 login POSTs targeting victim@example.invalid.
     let saw429FromA = false;
@@ -96,8 +114,9 @@ test('auth rate limit isolates (email, IP) pairs across IPs and separates login 
     assert.equal(saw429FromA, true, 'IP A must be rate-limited after burst');
 
     // Victim on IP B must NOT receive 429 on login, forgot-password, verify-otp, or reset-password.
-    const ipBLogin = await post('/login', { email, password: 'wrong', ...await solve('10.9.0.2') }, '10.9.0.2');
-    assert.notEqual(ipBLogin.status, 429);
+    const ipBLogin = await post('/login', { email, password: 'correct long passphrase', ...await solve('10.9.0.2') }, '10.9.0.2');
+    assert.equal(ipBLogin.status, 200, 'the lock set from IP A must not keep the victim out');
+    assert.equal(storedUser.LockedUntil, null);
 
     const ipBForgot = await post('/forgot-password', { email, ...await solve('10.9.0.2') }, '10.9.0.2');
     assert.equal(ipBForgot.status, 200);
@@ -115,26 +134,83 @@ test('auth rate limit isolates (email, IP) pairs across IPs and separates login 
     assert.equal(ipAVerify.status, 400);
 });
 
-test('Cloudflare Turnstile verifier validates token, hostname, and fails closed on errors', async () => {
-    const calls = [];
-    const verifier = createTurnstileVerifier({
-        secretKey: 'turnstile-secret-test',
-        expectedHostname: 'api.example.com',
-        fetchImpl: async (url, init) => {
-            calls.push({ url, body: init.body.toString() });
-            const token = new URLSearchParams(init.body.toString()).get('response');
-            if (token === 'ok-token') return { ok: true, json: async () => ({ success: true, hostname: 'api.example.com' }) };
-            if (token === 'wrong-host') return { ok: true, json: async () => ({ success: true, hostname: 'evil.example' }) };
-            if (token === 'net-err') throw new Error('offline');
-            return { ok: true, json: async () => ({ success: false }) };
-        },
+test('a rate-limit refund gives back one request once, and never from a newer window', () => {
+    let time = 0;
+    const limiter = createAuthRateLimit({ limit: 1, windowMs: 100, now: () => time });
+    const call = () => {
+        const req = { ip: '10.0.0.1', body: {} };
+        let passed = false;
+        limiter(req, { set() {}, status() { return this; }, json() {} }, () => { passed = true; });
+        return { req, passed };
+    };
+    const first = call();
+    first.req.refundRateLimit();
+    first.req.refundRateLimit();
+    const second = call();
+    assert.equal(second.passed, true);
+    assert.equal(call().passed, false, 'a second refund must not add room');
+    time = 100;
+    assert.equal(call().passed, true);
+    second.req.refundRateLimit();
+    assert.equal(call().passed, false, 'an old refund must not touch the new window');
+});
+
+test('daily OTP requests are capped per (email, IP), and an unsent mail costs nothing', async (t) => {
+    const realNow = Date.now;
+    let skew = 0;
+    Date.now = () => realNow() + skew; // set before the router loads, so its limiters read it
+    t.after(() => { Date.now = realNow; });
+    const nextQuarterHour = () => { skew += 16 * 60 * 1000; };
+
+    const user = { UserId: 7, IsActive: 1, OTPHash: null, OTPIssueCount: 0, OTPIssueWindowStart: null };
+    const execute = async (sql, args) => {
+        if (sql.startsWith('SELECT UserId, IsActive, OTPIssueCount')) return [[{ ...user }]];
+        if (sql.startsWith('UPDATE Users SET OTPCode = NULL')) {
+            Object.assign(user, { OTPHash: args[0], OTPIssueCount: args[2], OTPIssueWindowStart: args[3] });
+        }
+        if (sql.startsWith('UPDATE Users SET OTPHash = NULL') && args[1] === user.OTPHash) {
+            user.OTPHash = null;
+        }
+        if (sql.startsWith('UPDATE Users SET OTPIssueCount = OTPIssueCount - 1') && +args[1] === +user.OTPIssueWindowStart) user.OTPIssueCount--;
+        return [{ affectedRows: 1 }];
+    };
+    const connection = { beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release() {}, execute };
+    let sent = 0;
+    let send = async () => true;
+    let dbDown = false;
+    const { post, solve } = await authServer(t, {
+        '../src/config/db': { getConnection: async () => { if (dbDown) throw new Error('db down'); return connection; }, execute },
+        '../src/services/emailService': { sendOTP: () => { sent++; return send(); } },
     });
-    assert.equal(await verifier.verify(undefined, 'ok-token', '198.51.100.1'), true);
-    assert.equal(await verifier.verify(undefined, 'wrong-host', '198.51.100.1'), false);
-    assert.equal(await verifier.verify(undefined, 'bad-token', '198.51.100.1'), false);
-    assert.equal(await verifier.verify(undefined, 'net-err', '198.51.100.1'), false);
-    assert.equal(await verifier.verify(undefined, '', '198.51.100.1'), false);
-    assert.ok(calls[0].body.includes('remoteip=198.51.100.1'));
+    const forgot = async (ip) => post('/forgot-password', { email: 'victim@example.invalid', ...await solve(ip) }, ip);
+
+    for (let i = 0; i < 5; i++) assert.equal((await forgot('10.8.0.1')).status, 200);
+    nextQuarterHour();
+    const sixth = await forgot('10.8.0.1');
+    assert.equal(sixth.status, 429);
+    assert.ok(sixth.retryAfter > 15 * 60, 'blocked by the daily limit');
+    assert.equal((await forgot('10.8.0.2')).status, 200);
+    assert.deepEqual([sent, user.OTPIssueCount], [6, 6], 'IP B still gets a code');
+
+    const failures = [async () => false, async () => { throw new Error('smtp down'); }];
+    for (let i = 0; i < 5; i++) {
+        send = failures[i % 2];
+        assert.equal((await forgot('10.8.0.3')).status, 200);
+    }
+    assert.equal(user.OTPIssueCount, 6, 'the account-wide count is given back');
+    send = async () => true;
+    nextQuarterHour();
+    for (let i = 0; i < 5; i++) assert.equal((await forgot('10.8.0.3')).status, 200, 'the daily pair count is given back');
+    nextQuarterHour();
+    assert.equal((await forgot('10.8.0.3')).status, 429);
+
+    dbDown = true;
+    for (let i = 0; i < 5; i++) assert.equal((await forgot('10.8.0.4')).status, 500);
+    dbDown = false;
+    nextQuarterHour();
+    for (let i = 0; i < 5; i++) assert.equal((await post('/forgot-password', { email: 'victim@example.invalid' }, '10.8.0.4')).status, 400);
+    nextQuarterHour();
+    for (let i = 0; i < 5; i++) assert.equal((await forgot('10.8.0.4')).status, 200, 'server errors and unsolved captchas cost nothing');
 });
 
 test('otpService enforces a DB-persisted daily issue cap per account and resets after 24h', async () => {
@@ -164,7 +240,7 @@ test('otpService enforces a DB-persisted daily issue cap per account and resets 
         assert.ok(issued, `issue #${i} should succeed`);
         assert.equal(user.OTPIssueCount, i);
     }
-    // 6th issue within 24h must be refused (returns null so controller still gives generic message).
+    // One more issue within 24h must be refused (returns null so controller still gives generic message).
     assert.equal(await svc.issue('user@example.invalid'), null);
     assert.equal(user.OTPIssueCount, MAX_DAILY_ISSUES);
 
@@ -315,11 +391,28 @@ test('chatRateLimit enforces per-user daily ceiling and global daily ceiling and
     assert.equal(call(1), 200, 'quotas reset after 24h');
 });
 
-test('logout increments TokenVersion and immediately revokes previously issued JWTs', async () => {
-    let tokenVersion = 0;
-    const oldToken = auth.signToken({ userId: 7 }, 'pw-hash', tokenVersion);
+test('logout increments the caller\'s own TokenVersion and immediately revokes previously issued JWTs', async (t) => {
+    const dbPath = require.resolve('../src/config/db');
+    const authCtrlPath = require.resolve('../src/controllers/authController');
+    const prevCache = new Map([dbPath, authCtrlPath].map(p => [p, require.cache[p]]));
+    t.after(() => {
+        for (const [p, entry] of prevCache) {
+            if (entry) require.cache[p] = entry; else delete require.cache[p];
+        }
+    });
+    const versions = new Map([[7, 0], [8, 0]]);
+    const updates = [];
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { execute: async (sql, args) => {
+        updates.push([sql, args]);
+        versions.set(args[0], versions.get(args[0]) + 1);
+        return [{ affectedRows: 1 }];
+    } } };
+    delete require.cache[authCtrlPath];
+    const authController = require('../src/controllers/authController');
+
+    const oldToken = auth.signToken({ userId: 7 }, 'pw-hash', 0);
     const mw = createAuthMiddleware({
-        getUser: async () => ({ UserId: 7, IsActive: 1, PasswordHash: 'pw-hash', TokenVersion: tokenVersion }),
+        getUser: async () => ({ UserId: 7, IsActive: 1, PasswordHash: 'pw-hash', TokenVersion: versions.get(7) }),
     });
     const check = async (token) => {
         let passed = false, code = 200;
@@ -327,16 +420,17 @@ test('logout increments TokenVersion and immediately revokes previously issued J
         await mw({ headers: { authorization: `Bearer ${token}` } }, res, () => { passed = true; });
         return { passed, code };
     };
-
     assert.equal((await check(oldToken)).passed, true);
 
-    // Simulate POST /api/auth/logout incrementing TokenVersion.
-    tokenVersion += 1;
+    // Another user's id in the body must be ignored.
+    await authController.logout({ user: { userId: 7 }, body: { userId: 8 } }, { json() {} });
+    assert.deepEqual(updates, [['UPDATE Users SET TokenVersion = TokenVersion + 1 WHERE UserId = ? AND IsActive = 1', [7]]]);
+    assert.equal(versions.get(8), 0);
     const revoked = await check(oldToken);
     assert.equal(revoked.passed, false);
     assert.equal(revoked.code, 401);
 
     // A fresh login after logout receives a token signed with the new TokenVersion and succeeds.
-    const freshToken = auth.signToken({ userId: 7 }, 'pw-hash', tokenVersion);
+    const freshToken = auth.signToken({ userId: 7 }, 'pw-hash', versions.get(7));
     assert.equal((await check(freshToken)).passed, true);
 });

@@ -19,6 +19,7 @@ module.exports = function createAuthRateLimit({
             const email = req.body.email.trim().toLowerCase();
             if (email) checks.push([`pair:${ip}:${email}`, pairLimit]);
         }
+        const counted = [];
         for (const [key, keyLimit] of checks) {
             let entry = entries.get(key);
             if (!entry) {
@@ -27,11 +28,15 @@ module.exports = function createAuthRateLimit({
                 entry = { count: 0, until: time + windowMs };
                 entries.set(key, entry);
             }
+            counted.push(entry);
             if (++entry.count > keyLimit) {
                 res.set('Retry-After', String(Math.max(1, Math.ceil((entry.until - time) / 1000))));
                 return res.status(429).json({ error: 'Quá nhiều yêu cầu xác thực. Vui lòng thử lại sau.' });
             }
         }
+        // Lets the handler give this request back; the last limiter on a route wins.
+        // It holds the entries themselves, so a newer window is never touched.
+        req.refundRateLimit = () => { for (const entry of counted.splice(0)) entry.count--; };
         return next();
     };
 };

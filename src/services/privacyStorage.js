@@ -26,6 +26,15 @@ async function clearAccountLocalData(storage) {
   if (enumerationFailed) throw new Error('Chưa thể kiểm tra hết dữ liệu của phiên cũ.');
 }
 
+// Sign-out order: local data goes first, then the server revoke is sent and never waited for.
+async function cleanupThenRevoke(cleanup, revoke) {
+  try {
+    await cleanup();
+  } finally {
+    Promise.resolve().then(revoke).catch(() => {});
+  }
+}
+
 function normalizeProfile(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Hồ sơ không hợp lệ.');
   const id = Number(raw.id ?? raw.UserId);
@@ -63,6 +72,7 @@ module.exports = {
   subscribePrivacyReset,
   notifyPrivacyReset,
   clearAccountLocalData,
+  cleanupThenRevoke,
   normalizeProfile,
   normalizeCart,
 };

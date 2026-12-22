@@ -59,9 +59,7 @@ function checkout(body, payment = false) {
 }
 // Presence and correctness are checked by middleware/captcha.js so it can answer with a CAPTCHA_* code.
 const CAPTCHA_FIELDS = ['captchaId','captcha'];
-function captchaFields(b) {
-    return Object.fromEntries(CAPTCHA_FIELDS.filter(k => b[k] !== undefined).map(k => [k, text(b[k], k === 'captcha' ? 2048 : 64, 0)]));
-}
+function captchaFields(b) { return Object.fromEntries(CAPTCHA_FIELDS.filter(k => b[k] !== undefined).map(k => [k, text(b[k],64,0)])); }
 const schemas = {
     register(b) { fields(b,['userName','email','password','phone',...CAPTCHA_FIELDS]); return { userName:text(b.userName,120),email:email(b.email),password:password(b.password,true),phone:b.phone == null || b.phone === '' ? null : phone(b.phone),...captchaFields(b) }; },
     login(b) { fields(b,['email','password',...CAPTCHA_FIELDS]); return {email:email(b.email),password:password(b.password),...captchaFields(b)}; },

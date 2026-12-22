@@ -5,7 +5,7 @@ const { transaction } = require('./orderSecurityService');
 const { passwordHashRounds, validPassword } = require('../config/auth');
 const { assertPasswordAllowed, PasswordPolicyError } = require('../security/passwordPolicy');
 const MAX_ATTEMPTS = 5;
-const MAX_DAILY_ISSUES = 5;
+const MAX_DAILY_ISSUES = 30;
 const ISSUE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 function asDate(value) {
@@ -38,7 +38,8 @@ function createOtpService({
             const user = users[0];
             if (!user || Number(user.IsActive)!==1) return null;
 
-            // Persisted daily cap per account so re-issuing cannot reset OTPAttempts indefinitely.
+            // Account-wide backstop against distributed abuse, since each re-issue resets OTPAttempts.
+            // Kept high so a stranger cannot use it up; the small per-requester cap is in authRoutes.
             const currentTime = now();
             const windowStart = asDate(user.OTPIssueWindowStart)?.getTime();
             const sameWindow = windowStart !== undefined && windowStart !== null && currentTime - windowStart < issueWindowMs;
@@ -55,11 +56,13 @@ function createOtpService({
                 'UPDATE Users SET OTPCode = NULL, OTPHash = ?, OTPExpiry = ?, OTPAttempts = 0, OTPIssueCount = ?, OTPIssueWindowStart = ? WHERE UserId = ? AND IsActive = 1',
                 [digest,expiry,currentCount+1,nextWindowStart,user.UserId],
             );
-            return {userId:user.UserId,otpCode,digest};
+            return {userId:user.UserId,otpCode,digest,windowStart:nextWindowStart};
         });
     }
     async function revokeIssued(challenge) {
         await pool.execute('UPDATE Users SET OTPHash = NULL, OTPExpiry = NULL, OTPAttempts = 0 WHERE UserId = ? AND OTPHash = ?',[challenge.userId,challenge.digest]);
+        // Separate from the code itself: a newer code may already have replaced this one.
+        await pool.execute('UPDATE Users SET OTPIssueCount = OTPIssueCount - 1 WHERE UserId = ? AND OTPIssueWindowStart = ? AND OTPIssueCount > 0',[challenge.userId,challenge.windowStart]);
     }
     async function check(email,otp,newPassword) {
         if (typeof otp!=='string' || !/^\d{6}$/.test(otp)) return false;
