@@ -33,6 +33,7 @@ function createAvatarController({ readAvatar = readOwnAvatar, avatarDirectory, s
         } catch(error) {
             if (['ENOENT','ENOTDIR','ELOOP','AVATAR_NOT_FOUND'].includes(error.code)) return res.status(404).json({error:'Không tìm thấy ảnh đại diện.'});
             // Never expose paths, ciphertext, key IDs or raw cryptographic errors to clients/logs.
+            console.error('Avatar read failed:', error.code || error.name || 'READ_FAILED');
             return res.status(503).json({error:'Chưa thể đọc ảnh đại diện một cách an toàn.'});
         }
     };

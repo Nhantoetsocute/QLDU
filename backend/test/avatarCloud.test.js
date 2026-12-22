@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const { Readable } = require('node:stream');
 const express = require('express');
 const sharp = require('sharp');
@@ -144,7 +147,7 @@ function fakePool(events, { previous, affectedRows = 1, failUpdate, failSelect, 
             return {
                 async beginTransaction() { events.push('begin'); },
                 async execute(sql) {
-                    if (sql.startsWith('SELECT')) { if (failSelect) throw new Error('db down'); events.push('select'); return [previous === undefined ? [] : [{ AvatarUrl: previous }]]; }
+                    if (sql.startsWith('SELECT')) { if (failSelect) throw new Error('db down'); assert.match(sql, /FOR UPDATE$/); events.push('select'); return [previous === undefined ? [] : [{ AvatarUrl: previous }]]; }
                     if (failUpdate) throw Object.assign(new Error('db down'), { code: 'ER_LOCK_DEADLOCK' });
                     events.push('update'); return [{ affectedRows }];
                 },
@@ -315,6 +318,31 @@ test('closing an account removes only that user\'s images from R2', async () => 
     assert.deepEqual(await cleanupAvatarFiles(7, undefined, { store }), { incomplete: false });
     assert.deepEqual([...client.objects.keys()].sort(), ['avatar_77_a.webp', 'avatar_8_a.webp']);
     await assert.rejects(cleanupAvatarFiles('../7', undefined, { store }));
+});
+
+test('closing an account on R2 also removes that user\'s leftover files on disk', async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'qldu-leftover-'));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    for (const name of ['avatar_7_old.webp', 'avatar_77_old.webp']) await fs.writeFile(path.join(directory, name), 'x');
+    const client = fakeR2(); client.objects.set('avatar_7_a.webp', sealed('avatar_7_a.webp'));
+    assert.deepEqual(await cleanupAvatarFiles(7, undefined, { store: r2Store(client), leftoverStore: createDiskAvatarStore(directory) }), { incomplete: false });
+    assert.equal(client.objects.size, 0);
+    assert.deepEqual(await fs.readdir(directory), ['avatar_77_old.webp']);
+});
+
+test('R2 failures are logged by SDK error name only', async () => {
+    const denied = Object.assign(new Error('https://acc.r2.example/avatar_7_old.webp denied'), { name: 'AccessDenied' });
+    const store = r2Store(fakeR2({ fail: { DeleteObjectCommand: denied, GetObjectCommand: denied } }));
+    const logs = [], original = console.error;
+    console.error = (...args) => logs.push(args.join(' '));
+    try {
+        const res = await upload({ pool: fakePool([], { previous: '/avatars/avatar_7_old.webp' }), store });
+        assert.equal(res.body.avatarCleanupPending, true);
+        const read = response();
+        await createAvatarController({ store, readAvatar: async () => '/avatars/avatar_7_old.webp', decrypt: vault.openBytes })({ user: { userId: 7 } }, read, noForward);
+        assert.equal(read.code, 503);
+    } finally { console.error = original; }
+    assert.deepEqual(logs, ['Avatar cleanup failed: AccessDenied', 'Avatar read failed: AccessDenied']);
 });
 
 test('R2 delete or list failure makes cleanup incomplete (avatarCleanupPending)', () => quiet(async () => {

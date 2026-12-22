@@ -10,7 +10,7 @@ async function removeAvatarFile(store, filename) {
         await store.remove(filename);
         return false;
     } catch (error) {
-        console.error('Avatar cleanup failed:', error.code || 'CLEANUP_FAILED');
+        console.error('Avatar cleanup failed:', error.code || error.name || 'CLEANUP_FAILED');
         return true;
     }
 }

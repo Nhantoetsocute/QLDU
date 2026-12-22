@@ -15,14 +15,16 @@ const pick = (row, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(
 // Account files are selected only by a validated numeric owner and a fixed filename pattern.
 // Never use AvatarUrl or traverse/follow directories supplied by a request/database row.
 // Without `directory` the configured store (Cloudflare R2 or the default disk folder) is used.
-async function cleanupAvatarFiles(userId, directory, { store } = {}) {
+async function cleanupAvatarFiles(userId, directory, { store, leftoverStore } = {}) {
     const owner = id(userId);
     let incomplete = false;
     let targets;
     try {
         targets = directory ? [createDiskAvatarStore(directory)] : store ? [store] : [getAvatarStore()];
         // After switching disk -> R2 the account may still own files in the default folder: erase both.
-        if (!directory && !store && targets[0].kind === 'r2') targets.push(createDiskAvatarStore());
+        // An injected store (tests) never touches the real default folder.
+        const leftover = leftoverStore || (store ? null : createDiskAvatarStore());
+        if (!directory && targets[0].kind === 'r2' && leftover) targets.push(leftover);
     } catch { targets = []; incomplete = true; }
     for (const target of targets) {
         try {
