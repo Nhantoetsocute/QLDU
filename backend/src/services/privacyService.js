@@ -1,9 +1,8 @@
 const { sealField, revealRow, userLookups } = require('../security/dataFields');
 const bcrypt = require('bcryptjs');
 const { randomBytes } = require('node:crypto');
-const path = require('node:path');
-const fs = require('node:fs/promises');
 const { id } = require('../security/validation');
+const { createDiskAvatarStore, getAvatarStore } = require('../security/avatarStorage');
 
 const MAX_EXPORT_ROWS = 10000;
 const MAX_EXPORT_BYTES = 5 * 1024 * 1024;
@@ -15,21 +14,28 @@ const pick = (row, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(
 
 // Account files are selected only by a validated numeric owner and a fixed filename pattern.
 // Never use AvatarUrl or traverse/follow directories supplied by a request/database row.
-async function cleanupAvatarFiles(userId, directory = path.join(__dirname, '../../public/avatars')) {
+// Without `directory` the configured store (Cloudflare R2 or the default disk folder) is used.
+async function cleanupAvatarFiles(userId, directory, { store, leftoverStore } = {}) {
     const owner = id(userId);
-    const matches = new RegExp(`^avatar_${owner}_[a-zA-Z0-9_-]+\\.(png|jpe?g|webp)$`, 'i');
-    let dir;
     let incomplete = false;
-    let scanned = 0;
+    let targets;
     try {
-        dir = await fs.opendir(directory);
-        for await (const entry of dir) {
-            if (++scanned > 10000) { incomplete = true; break; }
-            if (!entry.isFile() || !matches.test(entry.name)) continue;
-            try { await fs.unlink(path.join(directory, entry.name)); }
-            catch (error) { if (error.code !== 'ENOENT') incomplete = true; }
-        }
-    } catch (error) { if (error.code !== 'ENOENT') incomplete = true; }
+        targets = directory ? [createDiskAvatarStore(directory)] : store ? [store] : [getAvatarStore()];
+        // After switching disk -> R2 the account may still own files in the default folder: erase both.
+        // An injected store (tests) never touches the real default folder.
+        const leftover = leftoverStore || (store ? null : createDiskAvatarStore());
+        if (!directory && targets[0].kind === 'r2' && leftover) targets.push(leftover);
+    } catch { targets = []; incomplete = true; }
+    for (const target of targets) {
+        try {
+            const listing = await target.list(owner);
+            incomplete = incomplete || Boolean(listing.incomplete);
+            for (const name of listing.names) {
+                try { await target.remove(name); }
+                catch (error) { if (error.code !== 'ENOENT') incomplete = true; }
+            }
+        } catch (error) { if (error.code !== 'ENOENT') incomplete = true; }
+    }
     if (incomplete) console.error('Privacy avatar cleanup requires retry: AVATAR_CLEANUP_PENDING');
     return { incomplete };
 }
