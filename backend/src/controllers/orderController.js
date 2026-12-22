@@ -1,6 +1,7 @@
 const { openField, revealRow } = require('../security/dataFields');
 const { publicAsset } = require('../security/output');
 const security = require('../services/orderSecurityService');
+const { syncBeforeCancel } = require('./sepayController');
 const pool = require('../config/db');
 
 // Lịch sử đơn hàng — Tối ưu: dùng JOIN thay vì subquery
@@ -98,6 +99,7 @@ exports.getOrderById = async (req, res) => {
 // Hủy đơn hàng — Chỉ cho phép hủy khi đang ở trạng thái "preparing" (StatusId = 1)
 exports.cancelOrder = async (req, res, next) => {
     try {
+        await syncBeforeCancel(req.user.userId, req.params.id);
         const result = await security.transaction(pool, c => security.cancelOrder(c, req.user.userId, req.params.id));
         res.json({ message:'Đơn hàng đã được hủy thành công', ...result });
     } catch (error) { next(error); }
