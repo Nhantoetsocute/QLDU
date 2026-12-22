@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
     configuredPublicOrigin, trustedProxySetting,
-    requireSecureTransport, databaseTlsOptions,
+    requireSecureTransport, databaseTlsOptions, databaseConnectionSecurity,
 } = require('../src/security/transport');
 const { apiOrigin, apiPath } = require('../../src/config/transport');
 
@@ -80,4 +80,9 @@ test('Express production transport rejects spoofed forwarded HTTPS from untruste
     const trusted=await start('loopback');
     assert.equal((await fetch(trusted)).status,426);
     assert.equal((await fetch(trusted,{headers:{'X-Forwarded-Proto':'https'}})).status,200);
+});
+
+test('MySQL public key retrieval is allowed only on loopback', () => {
+    for (const DB_HOST of [undefined, 'localhost', '127.0.0.1', '::1']) assert.equal(databaseConnectionSecurity({ DB_HOST }).allowPublicKeyRetrieval, true);
+    for (const DB_HOST of ['192.168.1.20', 'db.example.com']) assert.equal(databaseConnectionSecurity({ DB_HOST }).allowPublicKeyRetrieval, false);
 });

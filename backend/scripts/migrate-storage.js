@@ -3,7 +3,7 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { definitions, createDataFields } = require('../src/security/dataFields');
-const { databaseTlsOptions } = require('../src/security/transport');
+const { databaseConnectionSecurity } = require('../src/security/transport');
 const TABLES = Object.keys(definitions);
 const MAX_ROWS_PER_TABLE = 100000;
 const BACKUP_MAGIC = Buffer.from('QLDU-STORAGE-BACKUP-V1\n');
@@ -224,7 +224,7 @@ async function main() {
     if(args.some(arg=>!['--dry-run','--apply','--confirm-app-stopped'].includes(arg))) throw codeError('STORAGE_INVALID_ARGUMENT');
     let connection;
     try {
-        connection=await require('mysql2/promise').createConnection({host:process.env.DB_HOST,user:process.env.DB_USER,password:process.env.DB_PASSWORD,database:process.env.DB_NAME,supportBigNumbers:true,bigNumberStrings:true,ssl:databaseTlsOptions(),connectTimeout:5000});
+        connection=await require('mysql2/promise').createConnection({host:process.env.DB_HOST,user:process.env.DB_USER,password:process.env.DB_PASSWORD,database:process.env.DB_NAME,supportBigNumbers:true,bigNumberStrings:true,...databaseConnectionSecurity(),connectTimeout:5000});
         const result=await runMigration(connection,{apply:args.includes('--apply'),appStopped:args.includes('--confirm-app-stopped')});
         console.log(JSON.stringify(result));
     } finally {if(connection) await connection.end();}

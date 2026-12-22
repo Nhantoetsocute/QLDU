@@ -50,6 +50,10 @@ function databaseTlsOptions(env = process.env, readFile = fs.readFileSync) {
     if (env.DB_SSL_CA) ssl.ca = readFile(env.DB_SSL_CA, 'utf8');
     return ssl;
 }
+// mysql2 >= 3.26 refuses to fetch the server's RSA key without TLS; loopback traffic stays on this machine.
+function databaseConnectionSecurity(env = process.env, readFile = fs.readFileSync) {
+    return { ssl: databaseTlsOptions(env, readFile), allowPublicKeyRetrieval: loopbackHost(env.DB_HOST || 'localhost') };
+}
 function validateTransportConfig(env = process.env) {
     const origin = configuredPublicOrigin(env);
     trustedProxySetting(env);
@@ -57,4 +61,4 @@ function validateTransportConfig(env = process.env) {
     for (const value of (env.CORS_ORIGINS || '').split(',').filter(Boolean)) parseUrl(value.trim(), { production: env.NODE_ENV === 'production', originOnly: true });
     return { publicOrigin: origin };
 }
-module.exports = { parseUrl, localHost, configuredPublicOrigin, trustedProxySetting, requireSecureTransport, databaseTlsOptions, validateTransportConfig };
+module.exports = { parseUrl, localHost, configuredPublicOrigin, trustedProxySetting, requireSecureTransport, databaseTlsOptions, databaseConnectionSecurity, validateTransportConfig };
