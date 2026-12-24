@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { File } from 'expo-file-system';
 import { useUserProfile } from '../context/UserProfileContext';
 import { useAppTheme } from '../theme/ThemeContext';
 import { apiUrl } from '../config/api';
@@ -89,22 +90,15 @@ const ProfileScreen = ({ navigation }) => {
       });
 
       if (!result.canceled && result.assets?.length) {
-        const pickedUri = result.assets[0].uri;
+        const asset = result.assets[0];
 
         // Hiển thị ảnh ngay lập tức (optimistic update)
         // Local files are uploaded first; the confirmed private URL becomes the avatar.
 
         // Upload lên server
         const formData = new FormData();
-        const filename = pickedUri.split('/').pop();
-        const ext = filename.split('.').pop();
-        const mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
-
-        formData.append('avatar', {
-          uri: pickedUri,
-          name: filename,
-          type: mimeType,
-        });
+        // Expo's fetch rejects React Native's { uri, name, type } parts; web already provides a File.
+        formData.append('avatar', asset.file ?? new File(asset.uri));
 
         const res = await fetch(apiUrl('/api/user/avatar'), {
           method: 'POST',
