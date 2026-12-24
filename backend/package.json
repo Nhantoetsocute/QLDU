@@ -19,7 +19,8 @@
     "crypto:init": "node ../scripts/run-node.js scripts/init-crypto.js",
     "migrate:storage": "node ../scripts/run-node.js scripts/migrate-storage.js",
     "migrate:avatars": "node ../scripts/run-node.js scripts/migrate-avatars.js",
-    "backup": "node ../scripts/run-node.js scripts/backup-db.js"
+    "backup": "node ../scripts/run-node.js scripts/backup-db.js",
+    "upload:images": "node ../scripts/run-node.js scripts/upload-product-images.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1194.0",

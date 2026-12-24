@@ -114,6 +114,7 @@ test('voucher validation applies the cap, skips exhausted codes and hides intern
     assert.match(poolCalls[0].sql,exhausted);
     await vouchers.getVouchers({},res);
     assert.match(poolCalls[1].sql,exhausted);
+    assert.match(poolCalls[1].sql,/MaxDiscountAmount as maxDiscount/); // the offers screen shows the cap
     poolRows=[];
     await vouchers.validateVoucher({body:{code:'SALE10',orderAmount:500000}},res);
     assert.equal(res.code,404);assert.match(res.body.error,/hết lượt/);

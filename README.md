@@ -105,6 +105,8 @@ QLDU/
     └── QuanLyBanNuoc.sql     # Full database schema + seed
 ```
 
+Ảnh sản phẩm: cấu hình R2 rồi chạy `npm run upload:images` (trong `backend/`) để đẩy `public/images/` lên cloud; `/images/<tên>` đọc từ R2, lỗi hoặc chưa cấu hình thì trả file local.
+
 ---
 
 ## API Endpoints

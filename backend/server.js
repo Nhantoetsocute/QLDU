@@ -46,7 +46,8 @@ app.use(cors({ origin(origin, callback) {
     callback(null,allowed.includes(origin) || local);
 } }));
 
-// Serve ảnh sản phẩm tĩnh
+// Ảnh sản phẩm: lấy từ R2, lỗi hoặc chưa cấu hình thì trả file tĩnh trong public/images
+app.use('/images', require('./src/services/productImages').createProductImageHandler());
 app.use('/images', express.static(path.join(__dirname, 'public', 'images')));
 
 // Avatars are served only by the authenticated /api/user/avatar endpoint.
