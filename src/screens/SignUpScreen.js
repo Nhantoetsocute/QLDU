@@ -139,9 +139,8 @@ const SignUpScreen = ({ navigation }) => {
         Alert.alert("Thành công!", "Khởi tạo thành viên thành công! Mời bạn đăng nhập.", [
           { text: "Đăng nhập ngay", onPress: () => navigation?.navigate('Login') }
         ]);
-      } else if (data.code === 'WEAK_PASSWORD' || data.error?.startsWith('Mật khẩu')) {
-        setPasswordError(data.error || 'Mật khẩu cần dài ít nhất 12 ký tự và không phổ biến hoặc bị lộ.');
       } else {
+        if (data.code === 'WEAK_PASSWORD' || data.error?.startsWith('Mật khẩu')) setPasswordError(data.error);
         Alert.alert("Đăng ký thất bại", data.error || "Gặp sự cố khi kết nối!");
       }
     } catch (error) {
@@ -149,7 +148,7 @@ const SignUpScreen = ({ navigation }) => {
         Alert.alert("Lỗi mạng", "Yêu cầu quá hạn. Máy chủ không phản hồi!");
       } else {
         console.error(error);
-        Alert.alert("Lỗi mạng", "Cổng kết nối bị đóng. Hãy kiểm tra địa chỉ IPv4.");
+        Alert.alert("Lỗi mạng", "Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.");
       }
     } finally {
       clearTimeout(timeoutId);
@@ -245,7 +244,7 @@ const SignUpScreen = ({ navigation }) => {
                   />
                 </TouchableOpacity>
               </View>
-              <Text style={styles.passwordHint}>Dùng cụm mật khẩu dài, riêng biệt; tránh thông tin cá nhân và mật khẩu đã dùng ở nơi khác. Không cần ép dùng một loại ký tự cụ thể.</Text>
+              <Text style={styles.passwordHint}>Ít nhất 12 ký tự. Dùng cụm mật khẩu dài, riêng biệt; tránh thông tin cá nhân và mật khẩu đã dùng ở nơi khác. Không cần ép dùng một loại ký tự cụ thể.</Text>
               {!!passwordError && <Text accessibilityLiveRegion="polite" style={styles.passwordError}>{passwordError}</Text>}
               <CaptchaField value={captcha} onChange={setCaptcha} refreshKey={captchaKey} disabled={isLoading} />
 

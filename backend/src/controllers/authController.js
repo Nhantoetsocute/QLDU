@@ -69,7 +69,11 @@ exports.register = async (req, res) => {
     } catch (error) {
         console.error('Register error:', error.code || 'REQUEST_FAILED');
         if (error.code === 'ER_DUP_ENTRY') {
-            return res.status(400).json({ error: "Không thể hoàn tất đăng ký với thông tin này. Vui lòng kiểm tra lại hoặc đăng nhập." });
+            // MySQL names the violated unique index; UserCode is random, so anything else is a plain retry.
+            const duplicate = /UK_Users_(Email|Phone)/.exec(error.sqlMessage)?.[1];
+            if (duplicate === 'Email') return res.status(400).json({ error: "Email này đã được đăng ký. Vui lòng đăng nhập hoặc dùng email khác.", code: 'EMAIL_TAKEN' });
+            if (duplicate === 'Phone') return res.status(400).json({ error: "Số điện thoại này đã được đăng ký. Vui lòng dùng số khác.", code: 'PHONE_TAKEN' });
+            return res.status(400).json({ error: "Không thể hoàn tất đăng ký. Vui lòng thử lại." });
         }
         if (error.code === 'WEAK_PASSWORD') return res.status(400).json({error:error.message,code:error.code});
         if (error.code === 'PASSWORD_CHECK_UNAVAILABLE') return res.status(503).json({error:error.message});
