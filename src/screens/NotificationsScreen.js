@@ -210,7 +210,7 @@ const NotificationsScreen = ({ navigation }) => {
         <View style={styles.infoContainer}>
           <Ionicons name="information-circle-outline" size={16} color={ui.subText} />
           <Text style={[styles.infoText, { color: ui.subText }]}>
-            Bạn có thể thay đổi cài đặt thông báo bất cứ lúc nào. True Juice cam kết không gửi spam.
+            Ứng dụng chưa gửi thông báo đẩy. Lựa chọn ở đây chỉ được lưu trên thiết bị này và chưa có tác dụng.
           </Text>
         </View>
       </Animated.ScrollView>

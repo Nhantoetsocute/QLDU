@@ -43,7 +43,7 @@ const privacySections = [
   },
   {
     icon: 'phone-portrait-outline', title: '5. Dữ liệu trên thiết bị',
-    content: 'App lưu giỏ hàng theo tài khoản, lựa chọn ngôn ngữ, giao diện, tùy chọn thông báo và lựa chọn sử dụng AI. Khi đăng xuất, app xóa dữ liệu giỏ hàng của tài khoản, lịch sử chat, đặt bàn tạm và lựa chọn AI. Các tùy chọn giao diện, ngôn ngữ và thông báo được giữ lại. App không tích hợp công cụ quảng cáo theo dõi trong mã hiện tại.',
+    content: 'App lưu giỏ hàng theo tài khoản, lựa chọn giao diện, tùy chọn thông báo và lựa chọn sử dụng AI. Khi đăng xuất, app xóa dữ liệu giỏ hàng của tài khoản, lịch sử chat, đặt bàn tạm và lựa chọn AI. Các tùy chọn giao diện và thông báo được giữ lại. App không tích hợp công cụ quảng cáo theo dõi trong mã hiện tại.',
   },
   {
     icon: 'refresh-outline', title: '6. Phiên bản thông báo',
