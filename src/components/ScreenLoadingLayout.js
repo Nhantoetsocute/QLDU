@@ -34,5 +34,5 @@ export const renderScreenLoadingLayout = ({ children, route }) => (
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  overlay: { ...StyleSheet.absoluteFillObject, zIndex: 10 },
+  overlay: { ...StyleSheet.absoluteFill, zIndex: 10 },
 });

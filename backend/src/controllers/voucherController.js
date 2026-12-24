@@ -6,7 +6,7 @@ exports.getVouchers = async (req, res) => {
     try {
         const [rows] = await pool.execute(`
             SELECT VoucherId as id, Code as code, DiscountAmount as discount,
-                   DiscountPercentage as percentage, MinOrderAmount as minOrder,
+                   DiscountPercentage as percentage, MinOrderAmount as minOrder, MaxDiscountAmount as maxDiscount,
                    DATE_FORMAT(ExpiryDate, '%d/%m/%Y') as expiryDate
             FROM Vouchers
             WHERE IsActive = 1 AND ExpiryDate > NOW() AND (UsageLimit IS NULL OR UsageCount < UsageLimit)

@@ -1,186 +1,89 @@
 import BackgroundImage from '../components/BackgroundImage';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   FlatList,
   TouchableOpacity,
-  Animated,
   StatusBar,
-  Dimensions,
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons, MaterialCommunityIcons, FontAwesome5, Feather } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
+import LoadingIndicator from '../components/LoadingIndicator';
 import { useAppTheme } from '../theme/ThemeContext';
+import { fetchVouchers } from '../services/voucherService';
 
-const { width } = Dimensions.get('window');
 const ORANGE_COLOR = '#E57905';
 
-// --- DỮ LIỆU VOUCHER CHÍNH XÁC NHƯ TRONG ẢNH ---
-const mockVouchers = [
-  {
-    id: 'pv1',
-    type: 'PRIVILEGE',
-    discountDisplay: 'UPSIZE',
-    title: 'Thành viên Gold: Miễn phí nâng size cho mọi đơn trà sữa',
-    expiry: 'Hết hạn 30/06/2026',
-    category: 'privilege',
-  },
-  {
-    id: 'pv2',
-    type: 'PRIVILEGE',
-    discountDisplay: '2X BEAN',
-    title: 'Nhân đôi điểm Bean cho đơn từ 120K vào Thứ 4',
-    expiry: 'Hết hạn 31/12/2026',
-    category: 'privilege',
-  },
-  {
-    id: 'pv3',
-    type: 'PRIVILEGE',
-    discountDisplay: '15%',
-    title: 'Ưu đãi hội viên: Giảm 15% combo đồ uống + bánh ngọt',
-    expiry: 'Hết hạn 31/08/2026',
-    category: 'privilege',
-  },
-  {
-    id: '1',
-    type: 'PICKUP',
-    discountDisplay: '10%',
-    title: 'Nhập mã GIAM10KM - Giảm 40% + FREESHIP Đơn từ 10 Ly (tối đa 500K)',
-    expiry: 'Hết hạn 30/04/2025',
-    category: 'takeaway',
-  },
-  {
-    id: '2',
-    type: 'DELIVERY',
-    discountDisplay: '30K',
-    title: 'Nhập mã GIAM30K - Giảm 30K Đơn Từ 99K',
-    expiry: 'Hết hạn 30/04/2025',
-    category: 'delivery',
-  },
-  {
-    id: '3',
-    type: 'DELIVERY',
-    discountDisplay: '30% + FREESHIP',
-    title: 'Nhập mã GIAM30KM - Giảm 30% + Freeship Đơn Từ 5 Ly',
-    expiry: 'Hết hạn 30/04/2025',
-    category: 'delivery',
-  },
-  {
-    id: '4',
-    type: 'DELIVERY',
-    discountDisplay: 'MIỄN PHÍ GIAO HÀNG',
-    title: 'Nhập mã GIAM20K - Giảm 20K Đơn Từ 60K',
-    expiry: 'Hết hạn 30/04/2025',
-    category: 'delivery',
-  },
-  {
-    id: '5',
-    type: 'DELIVERY',
-    discountDisplay: 'MIỄN PHÍ VẬN CHUYỂN',
-    title: 'Nhập mã FREESHIP - Miễn phí vận chuyển',
-    expiry: 'Hết hạn 30/04/2025',
-    category: 'delivery',
-  },
-  {
-    id: 'rw1',
-    type: 'REDEEM',
-    discountDisplay: '500 BEAN',
-    title: 'Đổi 500 Bean nhận 01 topping bất kỳ miễn phí',
-    expiry: 'Số lượng có hạn',
-    category: 'redeem',
-  },
-  {
-    id: 'rw2',
-    type: 'REDEEM',
-    discountDisplay: '1200 BEAN',
-    title: 'Đổi 1.200 Bean lấy bình giữ nhiệt True Juice',
-    expiry: 'Hết hạn 30/09/2026',
-    category: 'redeem',
-  },
-  {
-    id: 'rw3',
-    type: 'REDEEM',
-    discountDisplay: '1800 BEAN',
-    title: 'Đổi 1.800 Bean nhận voucher 100K dùng toàn hệ thống',
-    expiry: 'Hết hạn 31/10/2026',
-    category: 'redeem',
-  },
-];
-
-const categories = [
-  { id: 'privilege', name: 'Đặc quyền', icon: 'crown' },
-  { id: 'delivery', name: 'Giao nhận', icon: 'bike' },
-  { id: 'takeaway', name: 'Mang đi', icon: 'cup-outline' },
-  { id: 'redeem', name: 'Đổi quà', icon: 'gift-outline' },
-];
-
-const OffersScreen = ({ navigation, route }) => {
-  const [activeTab, setActiveTab] = useState('privilege');
-  const fadeAnim = useRef(new Animated.Value(0)).current;
+const OffersScreen = () => {
+  const [vouchers, setVouchers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
   const { isDarkMode, colors } = useAppTheme();
   const accent = colors.accent || ORANGE_COLOR;
+
+  // Reload on every visit so a used-up voucher disappears.
+  useFocusEffect(useCallback(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setError('');
+    fetchVouchers({ signal })
+      .then((list) => { if (!signal.aborted) setVouchers(list); })
+      .catch((e) => {
+        if (signal.aborted) return;
+        setVouchers([]); // never leave an outdated list next to a failed refresh
+        setError(e.message);
+      })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [retry]));
 
   const ui = {
     screenBg: colors.background,
     overlay: isDarkMode ? 'rgba(0,0,0,0.88)' : 'rgba(255,255,255,0.45)',
     headerBorder: isDarkMode ? 'rgba(212,175,55,0.15)' : 'rgba(184,134,11,0.2)',
     title: colors.text,
-    pointsChipBg: isDarkMode ? 'rgba(212,175,55,0.15)' : 'rgba(184,134,11,0.12)',
-    pointsChipBorder: isDarkMode ? 'rgba(212,175,55,0.3)' : 'rgba(184,134,11,0.25)',
-    catBg: isDarkMode ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.72)',
-    catActiveBg: accent,
-    catIcon: accent,
-    catIconActive: isDarkMode ? '#1A1A1A' : '#FFFFFF',
-    catText: colors.subText,
-    catTextActive: isDarkMode ? '#1A1A1A' : '#FFFFFF',
     sectionTitle: colors.text,
     cardBg: isDarkMode ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.82)',
     cardBorder: isDarkMode ? 'rgba(212,175,55,0.15)' : 'rgba(184,134,11,0.2)',
     thumbBg: isDarkMode ? 'rgba(212,175,55,0.15)' : 'rgba(184,134,11,0.12)',
-    typeTagBg: isDarkMode ? 'rgba(0,0,0,0.8)' : 'rgba(17,24,39,0.85)',
-    typeTagText: accent,
     discount: accent,
     voucherTitle: colors.text,
     voucherExpiry: colors.subText,
     emptyText: colors.subText,
   };
 
-  useEffect(() => {
-    const incomingCategory = route?.params?.category;
-    if (!incomingCategory) return;
-    setActiveTab(incomingCategory);
-    fadeAnim.setValue(0);
-  }, [route?.params?.category, fadeAnim]);
-
-  useEffect(() => {
-    Animated.timing(fadeAnim, {
-      toValue: 1,
-      duration: 600,
-      useNativeDriver: true,
-    }).start();
-  }, [activeTab]);
-
   const renderVoucher = ({ item }) => (
-    <Animated.View style={[styles.voucherWrapper, { opacity: fadeAnim }]}>
-      <TouchableOpacity style={[styles.voucherCard, { backgroundColor: ui.cardBg, borderColor: ui.cardBorder }]} activeOpacity={0.8}>
-        {/* Bên trái: Ảnh thu nhỏ (thumbnail) với loại dịch vụ và mức giảm */}
-        <View style={[styles.thumbnailContainer, { backgroundColor: ui.thumbBg }]}>
-          <View style={[styles.typeTag, { backgroundColor: ui.typeTagBg }]}>
-            <Text style={[styles.typeTagText, { color: ui.typeTagText }]}>{item.type}</Text>
-           </View>
-          <Text style={[styles.discountTextBig, { color: ui.discount }]}>{item.discountDisplay}</Text>
-        </View>
-        
-        {/* Bên phải: Thông tin phiếu */}
-        <View style={styles.voucherInfo}>
-          <Text style={[styles.voucherTitle, { color: ui.voucherTitle }]}>{item.title}</Text>
-          <Text style={[styles.voucherExpiry, { color: ui.voucherExpiry }]}>{item.expiry}</Text>
-        </View>
+    <View style={[styles.voucherCard, { backgroundColor: ui.cardBg, borderColor: ui.cardBorder }]}>
+      {/* Bên trái: mức giảm */}
+      <View style={[styles.thumbnailContainer, { backgroundColor: ui.thumbBg }]}>
+        <Text style={[styles.discountTextBig, { color: ui.discount }]} numberOfLines={1} adjustsFontSizeToFit>{item.label}</Text>
+      </View>
+
+      {/* Bên phải: Thông tin phiếu */}
+      <View style={styles.voucherInfo}>
+        <Text selectable style={[styles.voucherCode, { color: accent }]}>{item.code}</Text>
+        <Text style={[styles.voucherTitle, { color: ui.voucherTitle }]}>{item.title}</Text>
+        <Text style={[styles.voucherExpiry, { color: ui.voucherExpiry }]}>{item.expiry}</Text>
+      </View>
+    </View>
+  );
+
+  const emptyState = loading ? (
+    <LoadingIndicator label="Đang tải ưu đãi..." />
+  ) : error ? (
+    <View>
+      <Text style={[styles.emptyText, { color: ui.emptyText }]}>{error}</Text>
+      <TouchableOpacity style={styles.retryButton} onPress={() => setRetry((n) => n + 1)} accessibilityRole="button">
+        <Text style={[styles.retryText, { color: accent }]}>Thử lại</Text>
       </TouchableOpacity>
-    </Animated.View>
+    </View>
+  ) : (
+    <Text style={[styles.emptyText, { color: ui.emptyText }]}>Hiện chưa có ưu đãi nào.</Text>
   );
 
   return (
@@ -196,54 +99,22 @@ const OffersScreen = ({ navigation, route }) => {
           {/* HEADER */}
           <View style={[styles.header, { borderBottomColor: ui.headerBorder }]}>
             <Text style={[styles.headerTitle, { color: ui.title }]}>Ưu đãi độc quyền</Text>
-            <View style={[styles.pointsChip, { backgroundColor: ui.pointsChipBg, borderColor: ui.pointsChipBorder }]}> 
-              <FontAwesome5 name="coins" size={14} color={accent} />
-              <Text style={[styles.pointsText, { color: accent }]}>1.250 Bean</Text>
-            </View>
-          </View>
-
-          {/* 4 HẠNG MỤC (CATEGORIES) */}
-          <View style={styles.catContainer}>
-            {categories.map((cat) => (
-              <TouchableOpacity 
-                key={cat.id} 
-                style={[
-                  styles.catBtn,
-                  { backgroundColor: ui.catBg },
-                  activeTab === cat.id && [styles.catBtnActive, { backgroundColor: ui.catActiveBg }],
-                ]}
-                onPress={() => {
-                  fadeAnim.setValue(0);
-                  setActiveTab(cat.id);
-                }}
-              >
-                <MaterialCommunityIcons 
-                  name={cat.icon} 
-                  size={24} 
-                  color={activeTab === cat.id ? ui.catIconActive : ui.catIcon} 
-                />
-                <Text style={[styles.catText, { color: activeTab === cat.id ? ui.catTextActive : ui.catText }]}>
-                  {cat.name}
-                </Text>
-              </TouchableOpacity>
-            ))}
           </View>
 
           {/* SẴN SÀNG SỬ DỤNG */}
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: ui.sectionTitle }]}>Sẵn sàng sử dụng</Text>
+            <Text style={[styles.sectionHint, { color: ui.voucherExpiry }]}>Nhập mã ở bước thanh toán để được giảm giá.</Text>
           </View>
 
           {/* DANH SÁCH VOUCHER */}
           <FlatList
-            data={mockVouchers.filter(v => v.category === activeTab)}
+            data={vouchers}
             keyExtractor={(item) => item.id}
             renderItem={renderVoucher}
             contentContainerStyle={styles.listPadding}
             showsVerticalScrollIndicator={false}
-            ListEmptyComponent={
-                <Text style={[styles.emptyText, { color: ui.emptyText }]}>Hiện chưa có ưu đãi trong mục này.</Text>
-            }
+            ListEmptyComponent={emptyState}
           />
         </SafeAreaView>
       </BackgroundImage>
@@ -265,46 +136,23 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   headerTitle: { fontSize: 24, fontWeight: '800', letterSpacing: 1 },
-  pointsChip: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    paddingHorizontal: 12, 
-    paddingVertical: 6, 
-    borderRadius: 20,
-    borderWidth: 1,
-  },
-  pointsText: { fontWeight: 'bold', marginLeft: 6, fontSize: 13 },
-
-  catContainer: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    paddingHorizontal: 15, 
-    marginVertical: 20, 
-  },
-  catBtn: { 
-    alignItems: 'center', 
-    width: (width - 60) / 4, 
-    paddingVertical: 12, 
-    borderRadius: 15,
-  },
-  catBtnActive: {},
-  catText: { fontSize: 11, fontWeight: '700', marginTop: 6, textAlign: 'center' },
-
   sectionHeader: {
     paddingHorizontal: 20,
+    marginTop: 20,
     marginBottom: 10,
   },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '700',
   },
+  sectionHint: { fontSize: 12, marginTop: 4 },
 
   listPadding: { paddingHorizontal: 20, paddingBottom: 100 },
-  voucherWrapper: { marginBottom: 15 },
   voucherCard: { 
     flexDirection: 'row', 
     borderRadius: 16, 
     padding: 12,
+    marginBottom: 15,
     borderWidth: 1, 
     elevation: 5,
     shadowColor: '#000',
@@ -319,31 +167,19 @@ const styles = StyleSheet.create({
     marginRight: 15,
     justifyContent: 'center',
     alignItems: 'center',
-    position: 'relative',
-  },
-  typeTag: {
-    position: 'absolute',
-    top: 5,
-    left: 5,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  typeTagText: {
-    fontSize: 8,
-    fontWeight: '800',
-    letterSpacing: 0.5,
   },
   discountTextBig: {
     fontSize: 18,
     fontWeight: '900',
     textAlign: 'center',
-    paddingTop: 10, // Chừa chỗ cho type tag
+    alignSelf: 'stretch',
+    paddingHorizontal: 4,
   },
   voucherInfo: {
     flex: 1,
     justifyContent: 'center',
   },
+  voucherCode: { fontSize: 16, fontWeight: '800', letterSpacing: 1, marginBottom: 2 },
   voucherTitle: {
     fontSize: 13,
     fontWeight: 'bold',
@@ -354,7 +190,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
   },
-  emptyText: { textAlign: 'center', marginTop: 50, fontStyle: 'italic' }
+  emptyText: { textAlign: 'center', marginTop: 50, fontStyle: 'italic' },
+  retryButton: { alignSelf: 'center', padding: 12 },
+  retryText: { fontWeight: '700' },
 });
 
 export default OffersScreen;

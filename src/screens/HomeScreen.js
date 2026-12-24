@@ -89,15 +89,6 @@ const AmbientSparkles = React.memo(() => {
   return <View style={StyleSheet.absoluteFill} pointerEvents="none">{sparkles}</View>;
 });
 
-// --- DỮ LIỆU MẪU (Mock Data - Phiên bản cao cấp) ---
-const categories = [
-  { id: '1', name: 'Đặc Quyền', icon: 'crown', type: 'material', offerCategory: 'privilege' },
-  { id: '2', name: 'Giao Nhận', icon: 'bike', type: 'material', offerCategory: 'delivery' },
-  { id: '3', name: 'Mang Đi', icon: 'cup-outline', type: 'material', offerCategory: 'takeaway' },
-  { id: '4', name: 'Đổi quà', icon: 'seed-outline', type: 'material', offerCategory: 'redeem' },
-];
-
-
 const HomeScreen = ({ navigation }) => {
   const { isDarkMode, colors } = useAppTheme();
   const { profile, logoutContext, avatarUri, token } = useUserProfile();
@@ -148,24 +139,6 @@ const HomeScreen = ({ navigation }) => {
     textSecondary: isDarkMode ? '#A9A9A9' : '#4B5563',
     heroMask: isDarkMode ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.28)',
   };
-
-  const openOffersByCategory = (category) => {
-    navigation.navigate('MainTabs', {
-      screen: 'Ưu Đãi',
-      params: { category },
-    });
-  };
-
-  // Render danh mục ngang
-  const renderCategoryItem = ({ item }) => (
-    <TouchableOpacity
-      style={[styles.categoryPill, { backgroundColor: ui.cardBg, borderColor: ui.cardBorder }]}
-      onPress={() => openOffersByCategory(item.offerCategory)}
-    >
-      <MaterialCommunityIcons name={item.icon} size={20} color="#D4AF37" style={styles.categoryIcon} />
-      <Text style={[styles.categoryText, { color: ui.textPrimary }]}>{item.name}</Text>
-    </TouchableOpacity>
-  );
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -301,18 +274,6 @@ const HomeScreen = ({ navigation }) => {
                   </BackgroundImage>
                 </View>
               )}
-            />
-          </View>
-
-          {/* DANH MỤC (Viên thuốc cẩm thạch) */}
-          <View style={styles.categoriesSection}>
-            <FlatList
-              data={categories}
-              renderItem={renderCategoryItem}
-              keyExtractor={(item) => item.id}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: 20 }}
             />
           </View>
 
@@ -529,29 +490,6 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontSize: 12,
     letterSpacing: 1,
-  },
-  // --- Danh mục (Categories) ---
-  categoriesSection: {
-    marginBottom: 30,
-  },
-  categoryPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderRadius: 30,
-    marginRight: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(212, 175, 55, 0.2)',
-  },
-  categoryIcon: {
-    marginRight: 8,
-  },
-  categoryText: {
-    color: '#FFF',
-    fontSize: 14,
-    fontWeight: '600',
   },
   // --- Section Header ---
   sectionHeader: {
