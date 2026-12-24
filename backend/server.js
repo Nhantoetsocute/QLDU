@@ -80,6 +80,7 @@ app.use('/api/sepay', sepayRoutes);   // /api/sepay/create-payment, /orders/:id,
 app.use('/api/chat', chatRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/stores', storeRoutes);
+app.use('/api/feedback', require('./src/routes/feedbackRoutes'));
 app.use('/api', foodRoutes);          // /api/food, /api/categories
 
 // ======== HEALTH CHECK ========

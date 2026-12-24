@@ -10,16 +10,20 @@ const {readBackup}=require('../scripts/check-storage-backup');
 const vault=createVault({version:1,activeKeyId:'tests',encryptionKeys:{tests:Buffer.alloc(32,1).toString('base64')},otpKey:Buffer.alloc(32,2).toString('base64'),indexKey:Buffer.alloc(32,3).toString('base64')});
 const fields=createDataFields(vault);
 const users=[{UserId:7,UserName:'Private test name',Email:'USER@example.invalid',Phone:'0901234567',Address:'Private test address'}];
-function fakeDatabase(rowsByTable={Users:users}) {
+function fakeDatabase(rowsByTable={Users:users},{feedbackTable=true}={}) {
+    const assertExists=table=>{if(table==='Feedback' && !feedbackTable) throw Object.assign(new Error('no such table'),{code:'ER_NO_SUCH_TABLE'});};
     return {
         execute:async(sql,args)=>{
+            if(sql.includes('information_schema.TABLES')) return [[{n:feedbackTable?1:0}]];
             const table=/FROM `([^`]+)`/.exec(sql)?.[1];
             if(!table) throw new Error('Unexpected migration query');
+            assertExists(table);
             return [(rowsByTable[table] || []).filter(row=>BigInt(row[definitions[table].id])>BigInt(args[0])).slice(0,100)];
         },
         query:async(sql)=>{
             const table=/SHOW CREATE TABLE `([^`]+)`/.exec(sql)?.[1];
             if(!table) throw new Error('Unexpected schema query');
+            assertExists(table);
             return [[{'Create Table':`CREATE TABLE ${table} (id BIGINT)`}]];
         },
     };
@@ -61,6 +65,14 @@ test('dry-run migration counts legacy fields without mutating storage and reject
     const plan=await planMigration(fakeDatabase(),vault);
     assert.equal(plan.counts.Users,1);assert.equal(plan.pendingFields,4);
     await assert.rejects(planMigration(fakeDatabase({Users:[...users,{...users[0],UserId:8,Email:'user@example.invalid'}]}),vault),{code:'STORAGE_DUPLICATE_CONTACT_LOOKUP'});
+});
+test('storage tools still work on a migrated database that has no Feedback table yet',async t=>{
+    const database=fakeDatabase({Users:users},{feedbackTable:false});
+    assert.equal(Object.hasOwn((await planMigration(database,vault)).counts,'Feedback'),false);
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'qldu-storage-test-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const summary=await readBackup(await writeBackup(database,vault,path.join(root,'backups')),{vault});
+    assert.equal(summary.counts.Users,1);assert.equal(Object.hasOwn(summary.counts,'Feedback'),false);
+    assert.equal((await planMigration(fakeDatabase(),vault)).counts.Feedback,0);
 });
 test('before-image backup is private, authenticated and recoverable without plaintext disk output',async t=>{
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'qldu-storage-test-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));

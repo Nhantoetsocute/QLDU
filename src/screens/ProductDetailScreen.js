@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   ActivityIndicator,
   View,
@@ -19,14 +19,26 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons, Feather } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import { useAppTheme } from '../theme/ThemeContext';
 import { useCart } from '../context/CartContext';
 import { useUserProfile } from '../context/UserProfileContext';
 import { apiUrl } from '../config/api';
 import { checkVoucher } from '../services/voucherService';
 import { requiresPrepayment, prepaymentNotice } from '../services/orderRules';
+import { fetchReviews, fetchMyReview, submitReview } from '../services/feedbackService';
 
 const { width, height } = Dimensions.get('window');
+
+// Illustrations only: shown labelled "Đánh giá mẫu" and never counted in the real average.
+const SAMPLE_REVIEWS = [
+  { id: 'r1', name: 'Minh Anh', avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?q=80&w=120', rating: 5, comment: 'Vị rất thơm, hậu ngọt nhẹ, uống cực cuốn. Uống buổi sáng rất tỉnh táo.' },
+  { id: 'r2', name: 'Hoàng Nam', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?q=80&w=120', rating: 4, comment: 'Đóng gói đẹp, giao nhanh, chất lượng ổn định. Giá hơi cao một chút nhưng đáng thử.' },
+  { id: 'r3', name: 'Thảo Vy', avatar: 'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?q=80&w=120', rating: 3, comment: 'Mùi thơm ổn, vị vừa phải. Với mình thì hơi ngọt nên cho 3 sao.' },
+  { id: 'r4', name: 'Quốc Bảo', avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?q=80&w=120', rating: 2, comment: 'Lần này đá nhiều nên vị bị nhạt. Hy vọng quán cải thiện ở lần sau.' },
+  { id: 'r5', name: 'Hà My', avatar: 'https://images.unsplash.com/photo-1487412720507-e7ab37603c6f?q=80&w=120', rating: 1, comment: 'Không hợp khẩu vị của mình, vị đắng hơn mong đợi.' },
+  { id: 'r6', name: 'Đức Trí', avatar: 'https://images.unsplash.com/photo-1568602471122-7832951cc4c5?q=80&w=120', rating: 5, comment: 'Best seller xứng đáng! Hương vị cân bằng, uống lạnh rất ngon.' },
+];
 
 const ProductDetailScreen = ({ route, navigation }) => {
   const { isDarkMode, colors } = useAppTheme();
@@ -78,17 +90,17 @@ const ProductDetailScreen = ({ route, navigation }) => {
   const [deliveryAddressFocused, setDeliveryAddressFocused] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('cod');
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
-  const [hasPurchased, setHasPurchased] = useState(false);
+  const foodId = Number(item.productId || item.id) || null;
+  const [reviewData, setReviewData] = useState(null); // { average, total, reviews } from the server
+  const [myStatus, setMyStatus] = useState(null); // { canReview, review }, signed-in users only
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewsError, setReviewsError] = useState('');
   const [reviewText, setReviewText] = useState('');
   const [myRating, setMyRating] = useState(5);
-  const [reviews, setReviews] = useState([
-    { id: 'r1', name: 'Minh Anh', avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?q=80&w=120', rating: 5, comment: 'Vị rất thơm, hậu ngọt nhẹ, uống cực cuốn. Uống buổi sáng rất tỉnh táo.' },
-    { id: 'r2', name: 'Hoàng Nam', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?q=80&w=120', rating: 4, comment: 'Đóng gói đẹp, giao nhanh, chất lượng ổn định. Giá hơi cao một chút nhưng đáng thử.' },
-    { id: 'r3', name: 'Thảo Vy', avatar: 'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?q=80&w=120', rating: 3, comment: 'Mùi thơm ổn, vị vừa phải. Với mình thì hơi ngọt nên cho 3 sao.' },
-    { id: 'r4', name: 'Quốc Bảo', avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?q=80&w=120', rating: 2, comment: 'Lần này đá nhiều nên vị bị nhạt. Hy vọng quán cải thiện ở lần sau.' },
-    { id: 'r5', name: 'Hà My', avatar: 'https://images.unsplash.com/photo-1487412720507-e7ab37603c6f?q=80&w=120', rating: 1, comment: 'Không hợp khẩu vị của mình, vị đắng hơn mong đợi.' },
-    { id: 'r6', name: 'Đức Trí', avatar: 'https://images.unsplash.com/photo-1568602471122-7832951cc4c5?q=80&w=120', rating: 5, comment: 'Best seller xứng đáng! Hương vị cân bằng, uống lạnh rất ngon.' },
-  ]);
+  const [reviewSending, setReviewSending] = useState(false);
+  const reviewSendingRef = useRef(false);
+  const reviewEditedRef = useRef(false); // a reload must not overwrite what the user is typing
+  const reviewRequestRef = useRef(0); // only the newest load may update the screen
   const slideUpAnim = useRef(new Animated.Value(50)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const mainScrollRef = useRef(null);
@@ -182,29 +194,83 @@ const ProductDetailScreen = ({ route, navigation }) => {
     </View>
   );
 
-  const handleSubmitReview = () => {
-    if (!hasPurchased) {
-      Alert.alert('Chưa thể đánh giá', 'Bạn cần mua hàng trước khi gửi đánh giá.');
-      return;
-    }
-    if (!reviewText.trim()) {
-      Alert.alert('Thiếu nội dung', 'Vui lòng nhập nội dung đánh giá.');
-      return;
-    }
-
-    const newReview = {
-      id: `r-${Date.now()}`,
-      name: 'Bạn',
-      avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=120',
-      rating: myRating,
-      comment: reviewText.trim(),
-    };
-
-    setReviews((prev) => [newReview, ...prev]);
+  // The screen can be reused for another product (navigate with new params), so nothing of the last one may stay.
+  useEffect(() => {
+    reviewEditedRef.current = false;
+    setReviewData(null);
+    setMyStatus(null);
     setReviewText('');
     setMyRating(5);
-    Alert.alert('Thành công', 'Đánh giá của bạn đã được gửi.');
+  }, [foodId]);
+
+  const loadReviews = useCallback(async (signal) => {
+    if (!foodId) return;
+    const request = ++reviewRequestRef.current;
+    const stale = () => signal?.aborted || request !== reviewRequestRef.current;
+    setReviewsLoading(true);
+    setReviewsError('');
+    try {
+      const list = await fetchReviews(foodId, { signal });
+      if (stale()) return;
+      setReviewData(list); // public reviews stay even if the private call below fails
+      const mine = token ? await fetchMyReview(foodId, token, { signal }) : null;
+      if (stale()) return;
+      setMyStatus(mine);
+      if (mine?.review && !reviewEditedRef.current) {
+        setMyRating(mine.review.rating);
+        setReviewText(mine.review.comment);
+      }
+    } catch (e) {
+      if (!stale()) setReviewsError(e.message);
+    } finally {
+      if (!stale()) setReviewsLoading(false);
+    }
+  }, [foodId, token]);
+
+  // Reload on every visit: coming back from a SePay payment can unlock the review form.
+  useFocusEffect(useCallback(() => {
+    const controller = new AbortController();
+    loadReviews(controller.signal);
+    return () => controller.abort();
+  }, [loadReviews]));
+
+  const handleSubmitReview = async () => {
+    if (reviewSendingRef.current) return;
+    const comment = reviewText.trim();
+    if (!comment) {
+      showMessage('Thiếu nội dung', 'Vui lòng nhập nội dung đánh giá.');
+      return;
+    }
+    reviewSendingRef.current = true;
+    setReviewSending(true);
+    try {
+      await submitReview(foodId, token, { rating: myRating, comment });
+      reviewEditedRef.current = false;
+      showMessage('Thành công', 'Đánh giá của bạn đã được lưu.');
+      await loadReviews();
+    } catch (e) {
+      showMessage('Chưa xác nhận được đánh giá', e.message);
+    } finally {
+      reviewSendingRef.current = false;
+      setReviewSending(false);
+    }
   };
+
+  const renderReview = (review) => (
+    <View key={review.id} style={[styles.reviewCard, { borderColor: ui.border, backgroundColor: ui.card }]}>
+      <View style={styles.reviewTopRow}>
+        <View style={styles.reviewUserRow}>
+          {review.avatar ? (
+            <Image source={{ uri: review.avatar }} style={[styles.reviewAvatar, { borderColor: isDarkMode ? 'rgba(212,175,55,0.4)' : 'rgba(0,0,0,0.12)' }]} />
+          ) : <Ionicons name="person-circle" size={28} color={accent} style={{ marginRight: 8 }} />}
+          <Text style={[styles.reviewName, { color: ui.text }]}>{review.name}</Text>
+        </View>
+        {renderStars(review.rating)}
+      </View>
+      <Text style={[styles.reviewComment, { color: ui.dimText }]}>{review.comment}</Text>
+      <Text style={[styles.reviewMeta, { color: ui.subText }]}>{review.date || 'Đánh giá mẫu'}</Text>
+    </View>
+  );
 
   const handleBuyNow = () => {
     if (orderingRef.current) return;
@@ -315,7 +381,7 @@ const ProductDetailScreen = ({ route, navigation }) => {
           }
 
           setVoucherModalVisible(false);
-          setHasPurchased(true);
+          loadReviews();
           const paymentLabel = 'Thanh toán khi nhận hàng';
           if (Platform.OS === 'web') window.alert(`Đặt hàng thành công!\nMã đơn: ${data.orderCode}\nTổng: ${(data.totalAmount || invoice.finalTotal).toLocaleString('vi-VN')} đ`);
           else Alert.alert('🎉 Đặt hàng thành công!', `Mã đơn: ${data.orderCode}\nTổng thanh toán: ${(data.totalAmount || invoice.finalTotal).toLocaleString('vi-VN')} đ\n\nShipper sẽ liên hệ bạn sớm nhất!`, [
@@ -445,25 +511,46 @@ const ProductDetailScreen = ({ route, navigation }) => {
 
           <View style={styles.reviewSection}>
             <Text style={[styles.sectionTitle, { color: accent }]}>Đánh giá từ khách hàng</Text>
-            {reviews.map((review) => (
-              <View key={review.id} style={[styles.reviewCard, { borderColor: ui.border, backgroundColor: ui.card }]}>
-                <View style={styles.reviewTopRow}>
-                  <View style={styles.reviewUserRow}>
-                    <Image source={{ uri: review.avatar }} style={[styles.reviewAvatar, { borderColor: isDarkMode ? 'rgba(212,175,55,0.4)' : 'rgba(0,0,0,0.12)' }]} />
-                    <Text style={[styles.reviewName, { color: ui.text }]}>{review.name}</Text>
-                  </View>
-                  {renderStars(review.rating)}
-                </View>
-                <Text style={[styles.reviewComment, { color: ui.dimText }]}>{review.comment}</Text>
+            {reviewData?.total ? (
+              <View style={[styles.reviewUserRow, { marginBottom: 10 }]}>
+                {renderStars(Math.round(reviewData.average))}
+                <Text style={[styles.reviewName, { color: ui.text }]}>
+                  {reviewData.average.toLocaleString('vi-VN')}/5 · {reviewData.total} đánh giá
+                </Text>
               </View>
-            ))}
+            ) : null}
+            {reviewsLoading && !reviewData ? <ActivityIndicator color={accent} accessibilityLabel="Đang tải đánh giá" /> : null}
+            {reviewsError ? (
+              <View style={[styles.lockedReviewBox, { backgroundColor: ui.card }]}>
+                <Text style={[styles.lockedReviewText, { color: ui.subText }]}>{reviewsError}</Text>
+                <TouchableOpacity onPress={() => loadReviews()} disabled={reviewsLoading} accessibilityRole="button">
+                  <Text style={[styles.retryText, { color: accent }]}>Thử lại</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+            {reviewData && !reviewData.total ? (
+              <Text style={[styles.addressHint, { color: ui.subText }]}>Chưa có đánh giá nào cho món này.</Text>
+            ) : null}
+            {reviewData?.reviews.map(renderReview)}
 
-            {hasPurchased ? (
+            {!token ? (
+              <View style={[styles.lockedReviewBox, { backgroundColor: ui.card }]}>
+                <Text style={[styles.lockedReviewText, { color: ui.subText }]}>Đăng nhập để viết đánh giá.</Text>
+              </View>
+            ) : myStatus?.canReview ? (
               <View style={[styles.writeReviewBox, { borderColor: ui.border, backgroundColor: ui.card }]}>
-                <Text style={[styles.writeTitle, { color: ui.text }]}>Viết đánh giá của bạn</Text>
+                <Text style={[styles.writeTitle, { color: ui.text }]}>{myStatus.review ? 'Sửa đánh giá của bạn' : 'Viết đánh giá của bạn'}</Text>
+                <Text style={[styles.addressHint, { color: ui.subText }]}>Đánh giá hiển thị công khai kèm tên gọi của bạn.</Text>
                 <View style={styles.ratingPickRow}>
                   {[1, 2, 3, 4, 5].map((star) => (
-                    <TouchableOpacity key={star} onPress={() => setMyRating(star)}>
+                    <TouchableOpacity
+                      key={star}
+                      onPress={() => { reviewEditedRef.current = true; setMyRating(star); }}
+                      disabled={reviewSending}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${star} sao`}
+                      accessibilityState={{ selected: star === myRating }}
+                    >
                       <Ionicons
                         name={star <= myRating ? 'star' : 'star-outline'}
                         size={22}
@@ -476,20 +563,33 @@ const ProductDetailScreen = ({ route, navigation }) => {
                 <TextInput
                   style={[styles.reviewInput, { color: ui.text, borderColor: ui.border, backgroundColor: ui.inputBg }]}
                   value={reviewText}
-                  onChangeText={setReviewText}
+                  onChangeText={(text) => { reviewEditedRef.current = true; setReviewText(text); }}
                   placeholder="Nhập đánh giá của bạn..."
                   placeholderTextColor={ui.subText}
+                  editable={!reviewSending}
+                  maxLength={500}
                   multiline
                 />
-                <TouchableOpacity style={[styles.sendReviewBtn, { backgroundColor: accent }]} onPress={handleSubmitReview}>
-                  <Text style={styles.sendReviewText}>Gửi đánh giá</Text>
+                <TouchableOpacity
+                  style={[styles.sendReviewBtn, { backgroundColor: accent }, reviewSending && { opacity: 0.7 }]}
+                  onPress={handleSubmitReview}
+                  disabled={reviewSending}
+                  accessibilityState={{ busy: reviewSending, disabled: reviewSending }}
+                >
+                  {reviewSending
+                    ? <ActivityIndicator color={styles.sendReviewText.color} accessibilityLabel="Đang gửi đánh giá" />
+                    : <Text style={styles.sendReviewText}>Gửi đánh giá</Text>}
                 </TouchableOpacity>
               </View>
-            ) : (
+            ) : myStatus ? (
               <View style={[styles.lockedReviewBox, { backgroundColor: ui.card }]}>
-                <Text style={[styles.lockedReviewText, { color: ui.subText }]}>Bạn cần mua hàng trước khi được viết đánh giá.</Text>
+                <Text style={[styles.lockedReviewText, { color: ui.subText }]}>Bạn cần mua món này (đơn chưa hủy, đơn SePay đã thanh toán) trước khi được viết đánh giá.</Text>
               </View>
-            )}
+            ) : null}
+
+            <Text style={[styles.sectionTitle, styles.sampleTitle, { color: accent }]}>Đánh giá mẫu</Text>
+            <Text style={[styles.addressHint, { color: ui.subText }]}>Nội dung minh họa, không tính vào điểm trung bình.</Text>
+            {SAMPLE_REVIEWS.map(renderReview)}
           </View>
         </Animated.View>
       </ScrollView>
@@ -863,6 +963,17 @@ const styles = StyleSheet.create({
     color: '#CFCFCF',
     lineHeight: 20,
     fontSize: 13,
+  },
+  reviewMeta: {
+    fontSize: 11,
+    marginTop: 6,
+  },
+  retryText: {
+    fontWeight: '700',
+    marginTop: 6,
+  },
+  sampleTitle: {
+    marginTop: 20,
   },
   starRow: {
     flexDirection: 'row',

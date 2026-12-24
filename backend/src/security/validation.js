@@ -69,6 +69,8 @@ const schemas = {
     profile(b) { fields(b,['name','phone','address']); if (!Object.keys(b).length) fail(); const out={}; if ('name' in b) out.name=text(b.name,120); if ('phone' in b) out.phone=b.phone === '' ? '' : phone(b.phone); if ('address' in b) out.address=text(b.address,255,0); return out; },
     cart(b) { fields(b,['productId','quantity']); return {productId:id(b.productId),quantity:quantity(b.quantity)}; },
     quantity(b) { fields(b,['quantity']); return {quantity:quantity(b.quantity)}; },
+    review(b) { fields(b,['rating','comment']); if (!Number.isInteger(b.rating) || b.rating < 1 || b.rating > 5) fail('Số sao phải là số nguyên từ 1 đến 5.'); return {rating:b.rating,comment:text(b.comment,500,1,'Nhận xét cần từ 1 đến 500 ký tự.')}; },
+    feedback(b) { fields(b,['content']); return {content:text(b.content,1000,1,'Góp ý cần từ 1 đến 1000 ký tự.')}; },
     voucher(b) { fields(b,['code','orderAmount']); const code=text(b.code,50).toUpperCase(); if (!/^[A-Z0-9_-]+$/.test(code)) fail(); return {code,orderAmount:money(b.orderAmount)}; },
     order: b => checkout(b), payment: b => checkout(b,true),
 };
@@ -90,4 +92,15 @@ function foodQuery(req,res,next) {
         next();
     } catch(e) { next(e); }
 }
-module.exports = {validate,paramId,foodQuery,schemas,id,items,quantity,fail};
+function reviewQuery(req,res,next) {
+    try {
+        const raw = req.query || {};
+        fields(raw,['page','limit']);
+        const page=raw.page === undefined ? 1 : id(raw.page);
+        const limit=raw.limit === undefined ? 10 : id(raw.limit);
+        if (page > 10000 || limit > 50) fail('Phân trang không hợp lệ.');
+        req.validatedQuery = { page, limit };
+        next();
+    } catch(e) { next(e); }
+}
+module.exports = {validate,paramId,foodQuery,reviewQuery,schemas,id,items,quantity,fail};
