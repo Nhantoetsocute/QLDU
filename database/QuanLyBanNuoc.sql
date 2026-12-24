@@ -470,7 +470,11 @@ INSERT INTO Food (FoodId, FoodName, CategoryId, BasePrice, DiscountPercent, Stoc
   (8,  'Sữa Hạnh Nhân Organic', 5,  65000, 0,  80, '/images/sua.jpg',         'Sữa hạnh nhân nguyên chất, béo nhẹ tự nhiên, không ngấy, phù hợp cho lối sống lành mạnh.'),
   (9,  'Nước Ép Cam Tươi',      4,  55000, 0, 100, '/images/cam.png',         'Cam tươi ép tại quầy giữ trọn vị chua ngọt tự nhiên và hương thơm mọng nước giàu vitamin C.'),
   (10, 'Protein Shake Socola',  7,  85000, 0,  50, '/images/protein.jpeg',    'Protein shake vị socola đậm đà, tăng năng lượng nhanh, thích hợp trước hoặc sau khi tập luyện.'),
-  (11, 'Nước Ép Nhãn Lồng',    4,  60000, 0,  80, '/images/nhan.jpg',        'Nhãn lồng Hưng Yên ép tươi ngọt thanh, mát lành, bổ dưỡng.')
+  (12, 'Trà Chanh Bạc Hà', 2, 10000, 0, 100, '/images/tra_chanh_bac_ha.webp', 'Trà chanh pha cùng bạc hà tươi và đá lạnh, vị chua nhẹ, thơm mát, giá mềm cho mỗi ngày.'),
+  (13, 'Trà Nhài Cam Đào', 2, 49000, 0, 100, '/images/tra_nhai_cam_dao.jpg', 'Trà nhài thanh thơm kết hợp đào ngọt và cam tươi, hậu vị dịu nhẹ.'),
+  (14, 'Matcha Latte', 5, 52000, 0, 100, '/images/matcha.jpg', 'Bột matcha đánh cùng sữa tươi béo nhẹ, phủ lớp bọt sữa mịn, thơm vị trà xanh.'),
+  (15, 'Cold Brew', 1, 45000, 0, 100, '/images/cold_brew.jpg', 'Cà phê ủ lạnh nhiều giờ, vị êm, ít chua, ít đắng, uống cùng đá.'),
+  (16, 'Trà Xanh Nóng', 2, 1000, 0, 100, '/images/tra_xanh.jpg', 'Tách trà xanh nóng hãm từ lá tươi, vị thanh nhẹ, ấm người.')
 ON DUPLICATE KEY UPDATE
   FoodName = VALUES(FoodName),
   BasePrice = VALUES(BasePrice),

@@ -187,3 +187,48 @@ test('IPv6 clients are limited per /64, IPv4 per address', () => {
     assert.equal(ipKey('192.0.2.7'), '192.0.2.7');
     assert.equal(ipKey(undefined), 'unknown');
 });
+
+test('registration says which field is wrong or already taken', async (t) => {
+    const { send, solve } = await server(t);
+    // Not in the offline common-password list; the breach lookup is stubbed so the test stays offline.
+    const realFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = realFetch; });
+    globalThis.fetch = (url, options) => String(url).startsWith('https://api.pwnedpasswords.com/')
+        ? Promise.resolve(new Response(`${'F'.repeat(35)}:0`)) : realFetch(url, options);
+    t.mock.method(console, 'error', () => {});
+    const valid = { userName: 'New', email: 'new@example.invalid', password: 'another long passphrase 2026', phone: '0912345678' };
+    const register = async (changes, ip) => send('/register', { ...valid, ...changes, ...await solve(ip) }, ip);
+
+    let n = 0;
+    for (const [changes, message, code] of [
+        [{ password: 'short' }, /ít nhất 12 ký tự/, 'WEAK_PASSWORD'],
+        [{ password: 'password123' }, /quá phổ biến/, 'WEAK_PASSWORD'],
+        [{ password: 'x'.repeat(73) }, /72 byte/],
+        [{ email: 'not-an-email' }, /^Email không hợp lệ/],
+        [{ phone: '12' }, /^Số điện thoại không hợp lệ/],
+        [{ phone: '0'.repeat(21) }, /^Số điện thoại không hợp lệ/],
+        [{ userName: '   ' }, /^Họ tên không hợp lệ/],
+    ]) {
+        const reply = await register(changes, `10.0.2.${++n}`);
+        assert.equal(reply.status, 400);
+        assert.match(reply.error, message);
+        assert.equal(reply.code, code);
+    }
+
+    const { execute } = connection;
+    t.after(() => { connection.execute = execute; });
+    for (const [index, code, message] of [
+        ['UK_Users_EmailLookup', 'EMAIL_TAKEN', /^Email này đã được đăng ký/],
+        ['UK_Users_PhoneLookup', 'PHONE_TAKEN', /^Số điện thoại này đã được đăng ký/],
+        ['UK_Users_UserCode', undefined, /^Không thể hoàn tất đăng ký/],
+    ]) {
+        connection.execute = async (sql) => {
+            if (sql.startsWith('INSERT')) return [{ insertId: 9 }, []];
+            throw Object.assign(new Error('duplicate'), { code: 'ER_DUP_ENTRY', sqlMessage: `Duplicate entry 'secret-index-value' for key 'users.${index}'` });
+        };
+        const reply = await register({}, `10.0.3.${++n}`);
+        assert.deepEqual([reply.status, reply.code], [400, code]);
+        assert.match(reply.error, message);
+        assert.doesNotMatch(JSON.stringify(reply), /secret-index-value|UK_Users/);
+    }
+});

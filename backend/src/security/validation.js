@@ -1,7 +1,8 @@
-const fail = (message = 'Dữ liệu yêu cầu không hợp lệ.') => { const e = new Error(message); e.status = 400; throw e; };
+// publicMessage is fixed text written here, never user input: securityErrors.js may show it to the client.
+const fail = (message = 'Dữ liệu yêu cầu không hợp lệ.', code) => { const e = new Error(message); e.status = 400; e.publicMessage = message; if (code) e.code = code; throw e; };
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-function text(v, max, min = 1) {
-    if (typeof v !== 'string' || v.trim().length < min || v.length > max || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)) fail();
+function text(v, max, min = 1, message) {
+    if (typeof v !== 'string' || v.trim().length < min || v.length > max || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)) fail(message);
     return v.trim();
 }
 function id(v) {
@@ -10,16 +11,14 @@ function id(v) {
 }
 function quantity(v) { if (!Number.isInteger(v) || v < 1 || v > 99) fail('Số lượng phải là số nguyên từ 1 đến 99.'); return v; }
 function money(v) { if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1e9) fail('Số tiền không hợp lệ.'); return v; }
-function phone(v) { v = text(v, 20); if (!/^\+?[0-9][0-9 ()-]{7,18}$/.test(v)) fail('Số điện thoại không hợp lệ.'); return v; }
-function email(v) { v = text(v, 190).toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) fail('Email không hợp lệ.'); return v; }
+function phone(v) { v = text(v, 20, 1, 'Số điện thoại không hợp lệ.'); if (!/^\+?[0-9][0-9 ()-]{7,18}$/.test(v)) fail('Số điện thoại không hợp lệ.'); return v; }
+function email(v) { v = text(v, 190, 1, 'Email không hợp lệ.').toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) fail('Email không hợp lệ.'); return v; }
 function password(v, strong = false) {
     if (strong && typeof v === 'string' && require('./passwordPolicy').isCommonPassword(v)) {
-        const error = new Error('Mật khẩu này quá phổ biến và dễ bị đoán. Vui lòng chọn mật khẩu khác để bảo vệ tài khoản.');
-        error.status = 400;
-        error.code = 'WEAK_PASSWORD';
-        throw error;
+        fail('Mật khẩu này quá phổ biến và dễ bị đoán. Vui lòng chọn mật khẩu khác để bảo vệ tài khoản.', 'WEAK_PASSWORD');
     }
-    if (typeof v !== 'string' || !v.length || Buffer.byteLength(v) > (strong ? 72 : 256) || (strong && v.length < 12)) fail('Mật khẩu cần ít nhất 12 ký tự và tối đa 72 byte.');
+    if (strong && typeof v === 'string' && v.length < 12) fail('Mật khẩu chưa đủ mạnh: cần ít nhất 12 ký tự.', 'WEAK_PASSWORD');
+    if (typeof v !== 'string' || !v.length || Buffer.byteLength(v) > (strong ? 72 : 256)) fail('Mật khẩu cần ít nhất 12 ký tự và tối đa 72 byte.');
     return v;
 }
 function fields(body, allowed) { if (!object(body) || Object.keys(body).some(k => !allowed.includes(k))) fail('Yêu cầu chứa trường không được phép.'); }
@@ -61,7 +60,7 @@ function checkout(body, payment = false) {
 const CAPTCHA_FIELDS = ['captchaId','captcha'];
 function captchaFields(b) { return Object.fromEntries(CAPTCHA_FIELDS.filter(k => b[k] !== undefined).map(k => [k, text(b[k],64,0)])); }
 const schemas = {
-    register(b) { fields(b,['userName','email','password','phone',...CAPTCHA_FIELDS]); return { userName:text(b.userName,120),email:email(b.email),password:password(b.password,true),phone:b.phone == null || b.phone === '' ? null : phone(b.phone),...captchaFields(b) }; },
+    register(b) { fields(b,['userName','email','password','phone',...CAPTCHA_FIELDS]); return { userName:text(b.userName,120,1,'Họ tên không hợp lệ: cần từ 1 đến 120 ký tự.'),email:email(b.email),password:password(b.password,true),phone:b.phone == null || b.phone === '' ? null : phone(b.phone),...captchaFields(b) }; },
     login(b) { fields(b,['email','password',...CAPTCHA_FIELDS]); return {email:email(b.email),password:password(b.password),...captchaFields(b)}; },
     changePassword(b) { fields(b,['currentPassword','newPassword']); return {currentPassword:password(b.currentPassword),newPassword:password(b.newPassword,true)}; },
     forgot(b) { fields(b,['email',...CAPTCHA_FIELDS]); return {email:email(b.email),...captchaFields(b)}; },
