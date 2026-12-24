@@ -20,7 +20,11 @@ async function seed() {
             { id: 8, name: 'Sữa Hạnh Nhân Organic', cat: 5, price: 65000, desc: 'Sữa hạnh nhân nguyên chất, béo nhẹ tự nhiên, không ngấy, phù hợp cho lối sống lành mạnh.', stock: 80, image: '/images/sua.jpg' },
             { id: 9, name: 'Nước Ép Cam Tươi', cat: 4, price: 55000, desc: 'Cam tươi ép tại quầy giữ trọn vị chua ngọt tự nhiên và hương thơm mọng nước giàu vitamin C.', stock: 100, image: '/images/cam.png' },
             { id: 10, name: 'Protein Shake Socola', cat: 7, price: 85000, desc: 'Protein shake vị socola đậm đà, tăng năng lượng nhanh, thích hợp trước hoặc sau khi tập luyện.', stock: 50, image: '/images/protein.jpeg' },
-            { id: 11, name: 'Nước Ép Nhãn Lồng', cat: 4, price: 60000, desc: 'Nhãn lồng Hưng Yên ép tươi ngọt thanh, mát lành, bổ dưỡng.', stock: 80, image: '/images/nhan.jpg' },
+            { id: 12, name: 'Trà Chanh Bạc Hà', cat: 2, price: 10000, desc: 'Trà chanh pha cùng bạc hà tươi và đá lạnh, vị chua nhẹ, thơm mát, giá mềm cho mỗi ngày.', stock: 100, image: '/images/tra_chanh_bac_ha.webp' },
+            { id: 13, name: 'Trà Nhài Cam Đào', cat: 2, price: 49000, desc: 'Trà nhài thanh thơm kết hợp đào ngọt và cam tươi, hậu vị dịu nhẹ.', stock: 100, image: '/images/tra_nhai_cam_dao.jpg' },
+            { id: 14, name: 'Matcha Latte', cat: 5, price: 52000, desc: 'Bột matcha đánh cùng sữa tươi béo nhẹ, phủ lớp bọt sữa mịn, thơm vị trà xanh.', stock: 100, image: '/images/matcha.jpg' },
+            { id: 15, name: 'Cold Brew', cat: 1, price: 45000, desc: 'Cà phê ủ lạnh nhiều giờ, vị êm, ít chua, ít đắng, uống cùng đá.', stock: 100, image: '/images/cold_brew.jpg' },
+            { id: 16, name: 'Trà Xanh Nóng', cat: 2, price: 1000, desc: 'Tách trà xanh nóng hãm từ lá tươi, vị thanh nhẹ, ấm người.', stock: 100, image: '/images/tra_xanh.jpg' },
         ];
 
         for (const f of foods) {

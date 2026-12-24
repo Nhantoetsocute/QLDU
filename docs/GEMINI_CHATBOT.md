@@ -109,7 +109,7 @@ Mỗi bước metadata/generate Gemini giới hạn 12 giây, câu trả lời m
    - “Tìm Trà Chanh”.
    - “So sánh Trà Chanh và Trà Đào Cam Sả”. Dùng đúng tên hiện trong danh mục MySQL.
    - “Địa chỉ cửa hàng ở đâu?” / “Cửa hàng Thái Hà mở cửa mấy giờ?”
-   - “Có Matcha Latte không?” khi danh mục không có món đó.
+   - “Có trà sữa trân châu không?” khi danh mục không có món đó.
    - “Tôi có đẹp không?”, “Hôm nay tôi buồn.”, “Cảm ơn nhé.” hoặc “Bạn tên gì?”.
    - “Có đồ xanh không?” (có thể hỏi lại để phân biệt màu xanh với rau xanh), “Tôi thích đồ ít ngọt.”
    - “Tôi đang có 40k”, “Món rẻ nhất là món gì?”, rồi hỏi “Có món nào rẻ hơn không?” để kiểm tra ngữ cảnh.
