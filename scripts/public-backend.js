@@ -1,4 +1,5 @@
-// Publishes the local backend through a Cloudflare quick tunnel: node scripts/run-node.js scripts/public-backend.js
+// Publishes the local backend through a Cloudflare tunnel: node scripts/run-node.js scripts/public-backend.js
+// TUNNEL_TOKEN + TUNNEL_PUBLIC_URL in backend/.env use a fixed domain; without a token it opens a random quick tunnel.
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
@@ -10,6 +11,12 @@ const backend = path.join(__dirname, '../backend');
 
 // api.trycloudflare.com shows up in cloudflared's error messages and is not a tunnel.
 const findTunnelUrl = (output) => output.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/)?.[0] ?? null;
+
+// A token tunnel never prints its hostname, so the configured URL counts once cloudflared is connected.
+const findPublicUrl = (output, { TUNNEL_TOKEN, TUNNEL_PUBLIC_URL }) => {
+    if (!TUNNEL_TOKEN) return findTunnelUrl(output);
+    return output.includes('Registered tunnel connection') ? TUNNEL_PUBLIC_URL : null;
+};
 
 function readBackendEnv() {
     try { return parseEnv(fs.readFileSync(path.join(backend, '.env'), 'utf8')); }
@@ -25,6 +32,11 @@ const portInUse = (port) => new Promise(resolve => {
 async function main() {
     const env = { ...readBackendEnv(), ...process.env };
     const port = Number(env.PORT) || 3000;
+    if (env.TUNNEL_TOKEN && !/^https:\/\/[a-z0-9.-]+$/.test(env.TUNNEL_PUBLIC_URL || '')) {
+        console.error('Có TUNNEL_TOKEN thì cần TUNNEL_PUBLIC_URL dạng https://api.example.com (không có dấu / ở cuối).');
+        process.exitCode = 1;
+        return;
+    }
     // Otherwise the tunnel would publish whatever already listens there, e.g. a development-mode backend.
     if (await portInUse(port)) {
         console.error(`Cổng ${port} đang được dùng. Hãy dừng backend (hoặc chương trình) đang chạy trên cổng này trước.`);
@@ -37,8 +49,9 @@ async function main() {
     fs.writeFileSync(config, 'no-autoupdate: true\n');
 
     const tunnel = spawn(env.CLOUDFLARED_PATH || 'cloudflared',
-        ['tunnel', '--config', config, '--no-autoupdate', '--url', `http://127.0.0.1:${port}`],
-        { stdio: ['ignore', 'pipe', 'pipe'] });
+        ['tunnel', '--config', config, '--no-autoupdate', ...(env.TUNNEL_TOKEN ? ['run'] : ['--url', `http://127.0.0.1:${port}`])],
+        // cloudflared reads TUNNEL_TOKEN from its environment, which keeps it out of the process list.
+        { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...(env.TUNNEL_TOKEN && { TUNNEL_TOKEN: env.TUNNEL_TOKEN }) } });
     let server;
     let stopping = false;
     let output = '';
@@ -52,7 +65,7 @@ async function main() {
         process.exitCode = code;
     };
     const timeout = setTimeout(() => {
-        console.error(`Không nhận được URL từ cloudflared sau 60 giây.\n${output}`);
+        console.error(`cloudflared chưa kết nối được sau 60 giây.\n${output}`);
         stop(1);
     }, 60_000);
 
@@ -62,7 +75,7 @@ async function main() {
             return;
         }
         output = (output + chunk).slice(-4000);
-        const url = findTunnelUrl(output);
+        const url = findPublicUrl(output, env);
         if (!url || stopping) return;
         clearTimeout(timeout);
         // dotenv never overrides variables that are already set, so these win over backend/.env.
@@ -100,4 +113,4 @@ if (require.main === module) main().catch(error => {
     process.exitCode = 1;
 });
 
-module.exports = { findTunnelUrl };
+module.exports = { findTunnelUrl, findPublicUrl };

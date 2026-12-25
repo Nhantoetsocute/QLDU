@@ -126,10 +126,10 @@ Cần cài `cloudflared`. Tắt backend đang chạy, rồi ở thư mục gốc
 node scripts/run-node.js scripts/public-backend.js
 ```
 
-Script mở Cloudflare quick tunnel (URL ngẫu nhiên, đổi mỗi lần chạy, không có cam kết uptime), chạy backend ở chế độ production và in dòng `EXPO_PUBLIC_API_BASE_URL=...` cho app. Script dùng file cấu hình tạm, không đụng tới `~/.cloudflared/config.yml`. Đặt `CLOUDFLARED_PATH` nếu `cloudflared` không nằm trong PATH; chỉ dừng bằng Ctrl+C hoặc đóng cửa sổ (kết thúc tiến trình kiểu ép buộc có thể để `cloudflared` chạy tiếp và công khai bất cứ thứ gì đang dùng cổng đó). Từ cửa sổ khác, kiểm tra từ bên ngoài (chỉ chạy với server của chính bạn; bước cuối cố ý làm cạn giới hạn tần suất):
+Muốn dùng domain cố định, đặt `TUNNEL_TOKEN` và `TUNNEL_PUBLIC_URL` (ví dụ `https://api.example.com`) trong `backend/.env`; public hostname của tunnel trên Cloudflare phải trỏ tới `http://127.0.0.1:3000` (đúng `PORT`). Chỉ để script này dùng token: đừng chạy `cloudflared service install <token>` như trang Cloudflare gợi ý, vì service nối domain suốt và sẽ công khai cả backend dev trên cổng đó. Không có token thì script mở quick tunnel (URL ngẫu nhiên, đổi mỗi lần chạy, không có cam kết uptime). Script chạy backend ở chế độ production và in dòng `EXPO_PUBLIC_API_BASE_URL=...` cho app. Script dùng file cấu hình tạm, không đụng tới `~/.cloudflared/config.yml`. Đặt `CLOUDFLARED_PATH` nếu `cloudflared` không nằm trong PATH; chỉ dừng bằng Ctrl+C hoặc đóng cửa sổ (kết thúc tiến trình kiểu ép buộc có thể để `cloudflared` chạy tiếp và công khai bất cứ thứ gì đang dùng cổng đó). Từ cửa sổ khác, kiểm tra từ bên ngoài (chỉ chạy với server của chính bạn; bước cuối cố ý làm cạn giới hạn tần suất):
 
 ```bash
-node scripts/check-public-security.js https://<tên>.trycloudflare.com
+node scripts/check-public-security.js <URL script vừa in>
 ```
 
 Nếu vừa chạy kiểm tra, đợi khoảng 15 phút trước khi chạy lại để tránh bị giới hạn xác thực.

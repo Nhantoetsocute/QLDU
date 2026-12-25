@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const babel = require('@babel/core');
-const { findTunnelUrl } = require('../scripts/public-backend');
+const { findTunnelUrl, findPublicUrl } = require('../scripts/public-backend');
 const { runChecks } = require('../scripts/check-public-security');
 
 test('app lock countdown follows the server Fibonacci sequence', () => {
@@ -20,6 +20,13 @@ test('app lock countdown follows the server Fibonacci sequence', () => {
 test('tunnel URL is read from cloudflared output, not from its API error messages', () => {
   assert.equal(findTunnelUrl('2026 INF |  https://odd-words-here.trycloudflare.com  |'), 'https://odd-words-here.trycloudflare.com');
   assert.equal(findTunnelUrl('ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel"'), null);
+});
+
+test('a token tunnel uses the configured URL, only after cloudflared connects', () => {
+  const env = { TUNNEL_TOKEN: 'token', TUNNEL_PUBLIC_URL: 'https://api.example.invalid' };
+  assert.equal(findPublicUrl('INF Starting tunnel', env), null);
+  assert.equal(findPublicUrl('INF Registered tunnel connection connIndex=0', env), 'https://api.example.invalid');
+  assert.equal(findPublicUrl('INF |  https://odd-words-here.trycloudflare.com  |', {}), 'https://odd-words-here.trycloudflare.com');
 });
 
 test('security check passes a hardened server and fails an open one', async () => {
