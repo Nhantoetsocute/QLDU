@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
   Linking,
   TextInput,
   Alert,
+  ActivityIndicator,
   LayoutAnimation,
   Platform,
   UIManager,
@@ -18,6 +19,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../theme/ThemeContext';
+import { useUserProfile } from '../context/UserProfileContext';
+import { submitFeedback } from '../services/feedbackService';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -89,6 +92,9 @@ const HelpCenterScreen = ({ navigation }) => {
   const { isDarkMode, colors } = useAppTheme();
   const [expandedFaq, setExpandedFaq] = useState(null);
   const [feedback, setFeedback] = useState('');
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const { token } = useUserProfile();
 
   const ui = {
     bg: colors.background,
@@ -106,13 +112,33 @@ const HelpCenterScreen = ({ navigation }) => {
     setExpandedFaq(expandedFaq === index ? null : index);
   };
 
-  const handleSendFeedback = () => {
-    if (!feedback.trim()) {
-      Alert.alert('Thông báo', 'Vui lòng nhập nội dung góp ý.');
+  const showMessage = (title, message) => {
+    if (Platform.OS === 'web') window.alert(`${title}\n${message}`);
+    else Alert.alert(title, message);
+  };
+
+  const handleSendFeedback = async () => {
+    if (sendingRef.current) return;
+    if (!token) {
+      showMessage('Cần đăng nhập', 'Vui lòng đăng nhập để gửi góp ý.');
       return;
     }
-    Alert.alert('Cảm ơn bạn!', 'Góp ý của bạn đã được gửi đến đội ngũ True Juice. Chúng tôi sẽ phản hồi sớm nhất!\n\n♥ True Juice');
-    setFeedback('');
+    if (!feedback.trim()) {
+      showMessage('Thông báo', 'Vui lòng nhập nội dung góp ý.');
+      return;
+    }
+    sendingRef.current = true;
+    setSending(true);
+    try {
+      await submitFeedback(token, feedback.trim());
+      setFeedback('');
+      showMessage('Cảm ơn bạn!', 'True Juice đã nhận được góp ý của bạn.');
+    } catch (e) {
+      showMessage('Chưa xác nhận được góp ý', e.message);
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
   };
 
   return (
@@ -206,21 +232,30 @@ const HelpCenterScreen = ({ navigation }) => {
         <View style={[styles.feedbackCard, { backgroundColor: ui.card, borderColor: ui.cardBorder }]}>
           <TextInput
             style={[styles.feedbackInput, { backgroundColor: ui.inputBg, color: ui.text }]}
-            placeholder="Nhập góp ý, phản hồi hoặc câu hỏi của bạn..."
+            placeholder="Nhập góp ý hoặc phản hồi của bạn..."
             placeholderTextColor={ui.subText}
             multiline
             numberOfLines={4}
             textAlignVertical="top"
             value={feedback}
             onChangeText={setFeedback}
+            editable={!sending}
+            maxLength={1000}
           />
+          {!token ? <Text style={[styles.signInHint, { color: ui.subText }]}>Đăng nhập để gửi góp ý.</Text> : null}
           <TouchableOpacity
-            style={[styles.sendBtn, { backgroundColor: ui.accent }]}
+            style={[styles.sendBtn, { backgroundColor: ui.accent }, sending && { opacity: 0.7 }]}
             onPress={handleSendFeedback}
+            disabled={sending}
+            accessibilityState={{ busy: sending, disabled: sending }}
             activeOpacity={0.8}
           >
-            <Ionicons name="send" size={18} color="#1A1A1A" />
-            <Text style={styles.sendBtnText}>Gửi góp ý</Text>
+            {sending ? <ActivityIndicator color="#1A1A1A" accessibilityLabel="Đang gửi góp ý" /> : (
+              <>
+                <Ionicons name="send" size={18} color="#1A1A1A" />
+                <Text style={styles.sendBtnText}>Gửi góp ý</Text>
+              </>
+            )}
           </TouchableOpacity>
         </View>
         </ScrollView>
@@ -336,6 +371,10 @@ const styles = StyleSheet.create({
     minHeight: 100,
     marginBottom: 14,
     lineHeight: 21,
+  },
+  signInHint: {
+    fontSize: 13,
+    marginBottom: 10,
   },
   sendBtn: {
     flexDirection: 'row',

@@ -57,6 +57,18 @@ test('privacy export includes only own fields and excludes password hashes, OTP 
     assert.deepEqual(f.events.slice(-2), ['commit', 'release']);
 });
 
+test('privacy export includes own reviews and decrypted feedback', async () => {
+    const f = fixture({ execute(sql) {
+        if (sql.startsWith('SELECT UserId, UserCode')) return [[{ UserId: 7 }]];
+        if (sql.includes('FROM Reviews WHERE UserId = ?')) return [[{ ReviewId: 1, FoodId: 2, Rating: 5, Comment: 'Ngon', UserId: 7 }]];
+        if (sql.includes('FROM Feedback WHERE UserId = ?')) return [[{ FeedbackId: 3, Content: sealField('Feedback',3,'Content','Góp ý thử') }]];
+        return [[]];
+    } });
+    const result = await f.service.exportData(7);
+    assert.deepEqual(result.reviews, [{ ReviewId: 1, FoodId: 2, Rating: 5, Comment: 'Ngon' }]);
+    assert.deepEqual(result.feedback, [{ FeedbackId: 3, Content: 'Góp ý thử' }]);
+});
+
 test('privacy export rejects excess rows explicitly and rolls back rather than silently truncating', async () => {
     const f = fixture({ execute(sql) {
         if (sql.startsWith('SELECT UserId, UserCode')) return [[{ UserId: 7 }]];
@@ -112,7 +124,9 @@ test('closure anonymizes only the authenticated account, retains accounting rows
     assert.equal(result.closed, true);
     assert.equal(result.avatarCleanupPending, false);
     const mutations = f.queries.filter(q => /^(UPDATE|DELETE)/.test(q.sql));
-    assert.equal(mutations.length, 6);
+    assert.equal(mutations.length, 8);
+    for (const table of ['Reviews', 'Feedback']) assert.ok(mutations.some(q => q.sql === `DELETE FROM ${table} WHERE UserId = ?`), table);
+    assert.ok(f.events.lastIndexOf('mutation') < f.events.indexOf('commit'));
     for (const { sql, args } of mutations) {
         assert.match(sql, /(?:\b|\.)UserId = \?/);
         assert.equal(args.at(-1), 7);

@@ -1,22 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   StatusBar,
-  ScrollView,
   Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppTheme } from '../theme/ThemeContext';
-import LoadingIndicator from '../components/LoadingIndicator';
 
-const STORAGE_KEY = '@selected_language';
+// Every text in the app is Vietnamese; the others are listed as planned and cannot be chosen.
+const CURRENT = 'vi';
 
 const languages = [
   { id: 'vi', name: 'Tiếng Việt', native: 'Vietnamese', flag: '🇻🇳' },
@@ -29,9 +25,6 @@ const languages = [
 
 const LanguageScreen = ({ navigation }) => {
   const { isDarkMode, colors } = useAppTheme();
-  const [selected, setSelected] = useState('vi');
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
   const [fadeAnim] = useState(new Animated.Value(0));
 
   const ui = {
@@ -42,7 +35,6 @@ const LanguageScreen = ({ navigation }) => {
     subText: colors.subText,
     accent: colors.accent,
     divider: isDarkMode ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)',
-    radioOuter: isDarkMode ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.15)',
   };
 
   useEffect(() => {
@@ -51,33 +43,7 @@ const LanguageScreen = ({ navigation }) => {
       duration: 400,
       useNativeDriver: true,
     }).start();
-    loadLanguage();
   }, []);
-
-  const loadLanguage = async () => {
-    try {
-      const stored = await AsyncStorage.getItem(STORAGE_KEY);
-      if (stored) setSelected(stored);
-    } catch (e) { }
-    finally { setIsLoading(false); }
-  };
-
-  const selectLanguage = async (id) => {
-    if (isLoading || isSaving || id === selected) return;
-    const previous = selected;
-    setIsSaving(true);
-    setSelected(id);
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, id);
-    } catch {
-      setSelected(previous);
-      Alert.alert('Chưa lưu được ngôn ngữ', 'Vui lòng thử lại.');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  if (isLoading) return <LoadingIndicator fullScreen label="Đang tải ngôn ngữ..." />;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: ui.bg }]}>
@@ -101,22 +67,20 @@ const LanguageScreen = ({ navigation }) => {
         <View style={[styles.infoCard, { backgroundColor: 'rgba(212,175,55,0.08)', borderColor: 'rgba(212,175,55,0.2)' }]}>
           <Ionicons name="globe-outline" size={20} color={ui.accent} />
           <Text style={[styles.infoText, { color: ui.subText }]}>
-            Chọn ngôn ngữ hiển thị cho ứng dụng True Juice.
+            True Juice hiện chỉ hiển thị bằng Tiếng Việt.
           </Text>
         </View>
 
         {/* LANGUAGE LIST */}
         <View style={[styles.langCard, { backgroundColor: ui.card, borderColor: ui.cardBorder }]}>
           {languages.map((lang, index) => {
-            const isSelected = selected === lang.id;
+            const isSelected = lang.id === CURRENT;
             return (
               <View key={lang.id}>
-                <TouchableOpacity
-                  style={styles.langRow}
-                  onPress={() => selectLanguage(lang.id)}
-                  activeOpacity={0.7}
-                  disabled={isSaving}
-                  accessibilityState={{ selected: isSelected, busy: isSaving && isSelected, disabled: isSaving }}
+                <View
+                  style={[styles.langRow, !isSelected && { opacity: 0.5 }]}
+                  accessible
+                  accessibilityState={{ selected: isSelected, disabled: !isSelected }}
                 >
                   <Text style={styles.flag}>{lang.flag}</Text>
                   <View style={styles.langTextContainer}>
@@ -126,13 +90,12 @@ const LanguageScreen = ({ navigation }) => {
                     <Text style={[styles.langNative, { color: ui.subText }]}>{lang.native}</Text>
                   </View>
 
-                  {/* Radio Button */}
-                  {isSaving && isSelected ? (
-                    <ActivityIndicator color={ui.accent} accessibilityLabel="Đang lưu ngôn ngữ" />
-                  ) : <View style={[styles.radioOuter, { borderColor: isSelected ? ui.accent : ui.radioOuter }]}>
-                    {isSelected && <View style={[styles.radioInner, { backgroundColor: ui.accent }]} />}
-                  </View>}
-                </TouchableOpacity>
+                  {isSelected ? (
+                    <View style={[styles.radioOuter, { borderColor: ui.accent }]}>
+                      <View style={[styles.radioInner, { backgroundColor: ui.accent }]} />
+                    </View>
+                  ) : <Text style={[styles.langNative, { color: ui.subText }]}>Chưa hỗ trợ</Text>}
+                </View>
                 {index < languages.length - 1 && (
                   <View style={[styles.divider, { backgroundColor: ui.divider }]} />
                 )}
@@ -144,7 +107,7 @@ const LanguageScreen = ({ navigation }) => {
         <View style={styles.noteContainer}>
           <Ionicons name="information-circle-outline" size={16} color={ui.subText} />
           <Text style={[styles.noteText, { color: ui.subText }]}>
-            Hiện tại ứng dụng hỗ trợ tối ưu cho Tiếng Việt. Các ngôn ngữ khác sẽ được cập nhật trong phiên bản tiếp theo.
+            Các ngôn ngữ khác chưa có bản dịch nên chưa chọn được.
           </Text>
         </View>
       </Animated.ScrollView>

@@ -15,6 +15,10 @@ async function tableExists(connection, table) {
     const [rows] = await connection.execute('SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [table]);
     return Number(rows[0].n) === 1;
 }
+// Feedback comes from a later additive migration: a database that has not run it yet has nothing to protect there.
+async function presentTables(connection) {
+    return await tableExists(connection, 'Feedback') ? TABLES : TABLES.filter(table => table !== 'Feedback');
+}
 async function metadata(connection, key) {
     if (!await tableExists(connection, 'AppSecurityMetadata')) return null;
     const [rows] = await connection.execute('SELECT MetaValue FROM AppSecurityMetadata WHERE MetaKey = ?', [key]);
@@ -40,7 +44,7 @@ async function planMigration(connection, vault) {
     const fields = createDataFields(vault);
     const counts = {}, plaintext = {};
     const emailIndexes = new Set(), phoneIndexes = new Set();
-    for (const table of TABLES) {
+    for (const table of await presentTables(connection)) {
         plaintext[table] = 0;
         counts[table] = await scan(connection, table, async rows => {
             for (const row of rows) {
@@ -85,8 +89,9 @@ async function writeBackup(connection, vault, directory) {
             await handle.writeFile(size); await handle.writeFile(buffer);
             if(!manifest){chain.update(size);chain.update(buffer);frames++;}
         }
-        await frame({ format: 'qldu-storage-v1', at: new Date().toISOString(), tables: TABLES });
-        for (const table of TABLES) {
+        const tables = await presentTables(connection);
+        await frame({ format: 'qldu-storage-v1', at: new Date().toISOString(), tables });
+        for (const table of tables) {
             const [[schema]] = await connection.query(`SHOW CREATE TABLE \`${table}\``);
             await frame({ table, schema: schema['Create Table'] });
             counts[table]=await scan(connection,table,async rows=>{for(const row of rows) await frame({table,rows:[row]});});
@@ -132,8 +137,8 @@ async function prepareSchema(connection) {
     await addColumn(connection,'Users','PhoneLookup','CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL');
     await addColumn(connection,'Users','OTPHash','CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL');
     await addColumn(connection,'Users','OTPAttempts','SMALLINT UNSIGNED NOT NULL DEFAULT 0');
-    for (const table of TABLES) {
-        const nullable = { Users:['Phone','Address'], Orders:['Note'], DeliveryAddresses:[], Notifications:['Body'] }[table];
+    for (const table of await presentTables(connection)) {
+        const nullable = { Users:['Phone','Address'], Orders:['Note'], DeliveryAddresses:[], Notifications:['Body'], Feedback:[] }[table];
         const changes=definitions[table].fields.map(column=>`MODIFY COLUMN \`${column}\` ${table==='Notifications' && column==='Body'?'MEDIUMTEXT':'TEXT'} ${nullable.includes(column)?'NULL':'NOT NULL'}`);
         await connection.query(`ALTER TABLE \`${table}\` ${changes.join(', ')}`);
     }
@@ -152,7 +157,7 @@ async function migrateTable(connection, table, vault) {
                 const columns=[...definitions[table].fields];
                 if(table==='Users') Object.assign(protectedRow,fields.userLookups(fields.revealRow(table,row,{allowPlaintext:true}))),columns.push('EmailLookup','PhoneLookup');
                 const assignments=columns.map(name=>`\`${name}\` = ?`);
-                if(table!=='Notifications') assignments.push('UpdatedAt = UpdatedAt');
+                if(!['Notifications','Feedback'].includes(table)) assignments.push('UpdatedAt = UpdatedAt');
                 await connection.execute(`UPDATE \`${table}\` SET ${assignments.join(', ')} WHERE \`${primary}\` = ?`,[...columns.map(name=>protectedRow[name]),row[primary]]);
             }
             await connection.commit();
@@ -210,7 +215,7 @@ async function runMigration(connection,{vault,apply=false,appStopped=false,backu
         await setMetadata(connection,'storage_v1','in-progress');
         await setMetadata(connection,'storage_keycheck',fingerprint);
         await setMetadata(connection,'storage_canary',storedCanary || vault.seal('storage-v1','metadata:storage-v1'));
-        for(const table of TABLES) await migrateTable(connection,table,vault);
+        for(const table of await presentTables(connection)) await migrateTable(connection,table,vault);
         await connection.query('UPDATE Users SET OTPCode = NULL, OTPHash = NULL, OTPAttempts = 0, OTPExpiry = NULL, UpdatedAt = UpdatedAt');
         await ensureLookupIndexes(connection);
         const verified=await verifyStorage(connection,vault);

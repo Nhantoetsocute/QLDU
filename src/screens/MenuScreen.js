@@ -81,7 +81,6 @@ const MenuScreen = ({ navigation }) => {
             )}
             <View style={styles.profileInfo}>
               <Text style={[styles.profileName, { color: theme.text }]}>{profile?.name || profile?.userName || "Thành viên mới"}</Text>
-              <Text style={[styles.profileMember, { color: theme.gold }]}>Thành viên Vàng (Gold)</Text>
             </View>
             <TouchableOpacity
               style={[styles.editButton, { backgroundColor: 'rgba(212, 175, 55, 0.1)' }]}
@@ -202,10 +201,6 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: 'bold',
     marginBottom: 4,
-  },
-  profileMember: {
-    fontSize: 13,
-    fontWeight: '600',
   },
   editButton: {
     width: 40,

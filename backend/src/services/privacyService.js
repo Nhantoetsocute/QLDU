@@ -88,11 +88,15 @@ function createPrivacyService({ pool, comparePassword = bcrypt.compare, hashPass
                     ['InvoiceId', 'InvoiceCode', 'TableId', 'OrderId', 'DateCheckIn', 'DateCheckOut', 'TotalAmount']],
                 ['invoiceItems', `SELECT d.InvoiceDetailId, d.InvoiceId, d.FoodId, d.Quantity, d.UnitPrice, d.LineTotal FROM InvoiceDetail d JOIN Invoice i ON i.InvoiceId = d.InvoiceId JOIN Orders o ON o.OrderId = i.OrderId WHERE o.UserId = ? ORDER BY d.InvoiceDetailId LIMIT 10001`,
                     ['InvoiceDetailId', 'InvoiceId', 'FoodId', 'Quantity', 'UnitPrice', 'LineTotal']],
+                ['reviews', `SELECT ReviewId, FoodId, Rating, Comment, CreatedAt, UpdatedAt FROM Reviews WHERE UserId = ? ORDER BY ReviewId LIMIT 10001`,
+                    ['ReviewId', 'FoodId', 'Rating', 'Comment', 'CreatedAt', 'UpdatedAt']],
+                ['feedback', `SELECT FeedbackId, Content, CreatedAt FROM Feedback WHERE UserId = ? ORDER BY FeedbackId LIMIT 10001`,
+                    ['FeedbackId', 'Content', 'CreatedAt']],
             ];
             for (const [name, sql, keys] of definitions) {
                 const [rows] = await connection.execute(sql, [userId]);
                 if (rows.length > MAX_EXPORT_ROWS) deny(413, 'EXPORT_TOO_LARGE', 'Dữ liệu quá lớn để xuất trong ứng dụng. Cần xuất có phân trang qua bộ phận vận hành.');
-                const encryptedTable={addresses:'DeliveryAddresses',orders:'Orders',notifications:'Notifications'}[name];
+                const encryptedTable={addresses:'DeliveryAddresses',orders:'Orders',notifications:'Notifications',feedback:'Feedback'}[name];
                 output[name] = rows.map(row => pick(encryptedTable ? revealRow(encryptedTable,row) : row, keys));
                 if (Buffer.byteLength(JSON.stringify(output)) > MAX_EXPORT_BYTES) deny(413, 'EXPORT_TOO_LARGE', 'Dữ liệu quá lớn để xuất trong ứng dụng. Cần xuất có phân trang qua bộ phận vận hành.');
             }
@@ -128,6 +132,8 @@ function createPrivacyService({ pool, comparePassword = bcrypt.compare, hashPass
             await connection.execute('DELETE FROM GioHang WHERE UserId = ?', [userId]);
             await connection.execute('DELETE FROM DeliveryAddresses WHERE UserId = ?', [userId]);
             await connection.execute('DELETE FROM Notifications WHERE UserId = ?', [userId]);
+            await connection.execute('DELETE FROM Reviews WHERE UserId = ?', [userId]);
+            await connection.execute('DELETE FROM Feedback WHERE UserId = ?', [userId]);
             // Orders/details, invoice totals and gateway references remain for accounting/reconciliation.
             // The current Invoice/InvoiceDetail schema has no contact/name/address columns to scrub.
         });

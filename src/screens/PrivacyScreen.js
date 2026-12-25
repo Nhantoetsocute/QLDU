@@ -27,7 +27,7 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 const privacySections = [
   {
     icon: 'person-outline', title: '1. Thông tin được xử lý',
-    content: 'App xử lý tên, email, số điện thoại, địa chỉ, ảnh đại diện và đơn hàng để phục vụ tài khoản và giao dịch. Hồ sơ chỉ giữ trong bộ nhớ khi sử dụng app; token đăng nhập trên thiết bị được lưu trong SecureStore. Bản web chỉ giữ phiên trong bộ nhớ. Các bản lưu hồ sơ cũ trên thiết bị được xóa khi khởi động.',
+    content: 'App xử lý tên, email, số điện thoại, địa chỉ, ảnh đại diện và đơn hàng để phục vụ tài khoản và giao dịch. Đánh giá sản phẩm được hiển thị công khai kèm tên gọi của bạn; góp ý được lưu dạng mã hóa cùng tài khoản và không hiển thị công khai. Hồ sơ chỉ giữ trong bộ nhớ khi sử dụng app; token đăng nhập trên thiết bị được lưu trong SecureStore. Bản web chỉ giữ phiên trong bộ nhớ. Các bản lưu hồ sơ cũ trên thiết bị được xóa khi khởi động.',
   },
   {
     icon: 'lock-closed-outline', title: '2. Bảo vệ dữ liệu',
@@ -39,15 +39,15 @@ const privacySections = [
   },
   {
     icon: 'trash-outline', title: '4. Xuất dữ liệu và đóng tài khoản',
-    content: 'Bạn có thể xuất hồ sơ, đơn hàng và dữ liệu gắn với tài khoản bằng nút bên dưới. Đóng tài khoản cần mật khẩu hiện tại và không được thực hiện khi còn đơn đang xử lý hoặc thanh toán cần đối soát. Khi đóng, tài khoản bị vô hiệu hóa, phiên bị thu hồi và thông tin cá nhân được ẩn danh. Mã giao dịch, số tiền và dữ liệu kế toán được giữ để đối soát. Thao tác này không xóa bản sao bạn đã xuất hoặc nội dung đã gửi tới dịch vụ bên ngoài.',
+    content: 'Bạn có thể xuất hồ sơ, đơn hàng, đánh giá, góp ý và dữ liệu gắn với tài khoản bằng nút bên dưới. Đóng tài khoản cần mật khẩu hiện tại và không được thực hiện khi còn đơn đang xử lý hoặc thanh toán cần đối soát. Khi đóng, tài khoản bị vô hiệu hóa, phiên bị thu hồi, đánh giá và góp ý bị xóa, thông tin cá nhân được ẩn danh. Mã giao dịch, số tiền và dữ liệu kế toán được giữ để đối soát. Thao tác này không xóa bản sao bạn đã xuất hoặc nội dung đã gửi tới dịch vụ bên ngoài.',
   },
   {
     icon: 'phone-portrait-outline', title: '5. Dữ liệu trên thiết bị',
-    content: 'App lưu giỏ hàng theo tài khoản, lựa chọn ngôn ngữ, giao diện, tùy chọn thông báo và lựa chọn sử dụng AI. Khi đăng xuất, app xóa dữ liệu giỏ hàng của tài khoản, lịch sử chat, đặt bàn tạm và lựa chọn AI. Các tùy chọn giao diện, ngôn ngữ và thông báo được giữ lại. App không tích hợp công cụ quảng cáo theo dõi trong mã hiện tại.',
+    content: 'App lưu giỏ hàng theo tài khoản, lựa chọn giao diện, tùy chọn thông báo và lựa chọn sử dụng AI. Khi đăng xuất, app xóa dữ liệu giỏ hàng của tài khoản, lịch sử chat, đặt bàn tạm và lựa chọn AI. Các tùy chọn giao diện và thông báo được giữ lại. App không tích hợp công cụ quảng cáo theo dõi trong mã hiện tại.',
   },
   {
     icon: 'refresh-outline', title: '6. Phiên bản thông báo',
-    content: 'Cập nhật ngày 07/11/2026. Khi cách chia sẻ nội dung AI thay đổi, app yêu cầu đồng ý lại theo phiên bản thông báo mới. Những lựa chọn dưới đây áp dụng cho app và thiết bị đang sử dụng.',
+    content: 'Cập nhật ngày 25/12/2026. Khi cách chia sẻ nội dung AI thay đổi, app yêu cầu đồng ý lại theo phiên bản thông báo mới. Những lựa chọn dưới đây áp dụng cho app và thiết bị đang sử dụng.',
   },
 ];
 

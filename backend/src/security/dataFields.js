@@ -5,6 +5,7 @@ const definitions = Object.freeze({
     Orders: { id: 'OrderId', fields: ['ReceiverName', 'ReceiverPhone', 'DeliveryAddress', 'Note'] },
     DeliveryAddresses: { id: 'AddressId', fields: ['ReceiverName', 'Phone', 'AddressLine'] },
     Notifications: { id: 'NotificationId', fields: ['Title', 'Body'] },
+    Feedback: { id: 'FeedbackId', fields: ['Content'] },
 });
 function createDataFields(vault) {
     function context(table, recordId, column) {
